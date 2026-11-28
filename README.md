@@ -1,5 +1,33 @@
 # Cheap Shot plant bot
 
+## `farm.py`: plant, upgrade, walk to the next empty spot, repeat
+
+1. Reads the map: finds the player, the build ring (~150 m) and every building on screen.
+2. If the ring is empty enough (at most 4 buildings), it does **📍 Build all** once, then
+   **Up!** (Upgrade all) every ~2 s until three presses in a row show no yellow upgrade bar,
+   which means everything there is maxed (🗿).
+3. Picks the next spot ~250-330 m away with the fewest known buildings, never one already done,
+   and only where a walkable road is close.
+4. **Walks there on real roads** (OpenStreetMap, A*), the same way GeoShim's route mode does:
+   5 km/h, one small step about every 0.9 s with speed and heading. It never jumps.
+5. Repeats. Ctrl+C stops it and the player keeps standing where it is.
+
+It waits and touches nothing while a menu or popup is open. Needs the USB cable to the Mac.
+
+```sh
+pip install -r requirements.txt
+# road data, once (whole municipality of Rotterdam, ~31 MB):
+curl --data-urlencode "data@data/rotterdam_roads.overpassql" https://overpass-api.de/api/interpreter -o data/rotterdam_roads.json
+python3 farm.py --dry-run   # reads the screen and plans the first walk, moves/touches nothing
+python3 farm.py
+```
+
+On the phone: GeoShim (active, `/var/jb/usr/local/bin/geoshim`), ZXTouch, OpenSSH with key login
+for `mobile`, Auto-Lock set to Never. Logs go to `logs/farm-<date>.log`.
+Road data © OpenStreetMap contributors (ODbL).
+
+## `plant_bot.py`: Build all / Upgrade all only (no walking)
+
 Plants and upgrades for you in the iPhone game Cheap Shot. Stand on an empty spot where you can
 plant, start it, and it:
 

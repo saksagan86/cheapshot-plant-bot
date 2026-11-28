@@ -1,0 +1,145 @@
+"""Reading the game screen on an iPhone 11 (828x1792 screenshots, portrait, north up).
+
+Measured on 2026-11-28: the build ring around the player is ~150 m in radius (309 px at the
+normal zoom, 2.05 px per metre). The game zooms the map out while walking, so every screenshot
+is measured again: the player's face is found, then the ring around it, and the ring's radius
+gives the scale. Emoji keep their on-screen size at any zoom.
+"""
+import os
+from dataclasses import dataclass
+
+import cv2
+import numpy as np
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SIZE = (828, 1792)
+RING_M = 309 / 2.05            # ~150.7 m
+MAP_TOP, MAP_BOTTOM = 135, 1640  # below the HUD, above the bottom profile sheet
+# right-edge buttons (🔍, gift, trophy, chat bubble): ignored when reading the map
+RIGHT_PANEL = (725, 520, 828, 960)
+DEFAULT_PLAYER, DEFAULT_RING_PX = (413, 905), 309
+
+_MAGNIFIER = cv2.imread(os.path.join(HERE, "images", "magnifier.png"))
+
+
+@dataclass
+class View:
+    """Where the player and its build ring are on one screenshot."""
+    player: tuple
+    ring_px: int
+    measured: bool
+
+    @property
+    def px_per_m(self):
+        return self.ring_px / RING_M
+
+    def to_metres(self, x, y):
+        """Screen point -> (east, north) metres from the player."""
+        return (x - self.player[0]) / self.px_per_m, (self.player[1] - y) / self.px_per_m
+
+    def visible_box_m(self):
+        """The map on screen as (east0, north0, east1, north1) metres from the player."""
+        e0, n1 = self.to_metres(0, MAP_TOP)
+        e1, n0 = self.to_metres(SIZE[0], MAP_BOTTOM)
+        return e0, n0, e1, n1
+
+    def in_ring(self, points, margin_px=30):
+        r2 = (self.ring_px + margin_px) ** 2
+        return [p for p in points if (p[0] - self.player[0]) ** 2 + (p[1] - self.player[1]) ** 2 <= r2]
+
+
+def _in_panel(x, y):
+    x0, y0, x1, y1 = RIGHT_PANEL
+    return x0 <= x <= x1 and y0 <= y <= y1
+
+
+def on_map(img):
+    """The 🔍 button on the right edge only shows on the plain map (no menu, shop or popup)."""
+    if _MAGNIFIER is None:
+        return True
+    r = cv2.matchTemplate(img[480:660, 700:828], _MAGNIFIER, cv2.TM_CCOEFF_NORMED)
+    return float(r.max()) > 0.75
+
+
+def find_player(img):
+    """Centre of the player's face: the big beige round blob nearest the middle of the screen."""
+    hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
+    m = cv2.inRange(hsv, (12, 20, 150), (35, 110, 255))
+    m[:MAP_TOP] = 0
+    m[MAP_BOTTOM:] = 0
+    n, _, st, cen = cv2.connectedComponentsWithStats(m)
+    best = None
+    for s, c in zip(st[1:], cen[1:]):
+        _, _, w, h, a = s
+        if a > 2500 and 0.75 < w / h < 1.33 and 200 < c[0] < 630:
+            d = (c[0] - SIZE[0] / 2) ** 2 + (c[1] - SIZE[1] / 2) ** 2
+            if best is None or d < best[0]:
+                best = (d, (int(c[0]), int(c[1])))
+    return best and best[1]
+
+
+def find_ring(img, player):
+    """Radius in px of the thin light circle around the player, or None."""
+    g = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    th = cv2.morphologyEx(g, cv2.MORPH_TOPHAT, np.ones((7, 7), np.uint8))
+    ys, xs = np.nonzero(th > 40)
+    d = np.hypot(xs - player[0], ys - player[1])
+    hist, edges = np.histogram(d, bins=np.arange(100, 700, 2))
+    score = hist / (2 * np.pi * (edges[:-1] + 1))
+    i = int(np.argmax(score))
+    if score[i] < 0.35 or score[i] < 5 * np.median(score):
+        return None
+    return int(edges[i] + 1)
+
+
+def view(img):
+    p = find_player(img)
+    r = find_ring(img, p) if p else None
+    if p and r:
+        return View(p, r, True)
+    return View(p or DEFAULT_PLAYER, DEFAULT_RING_PX, False)
+
+
+def objects(img, v):
+    """Screen points of anything standing on the map (buildings of any player, plants, badges).
+
+    The map itself is flat colour; buildings are emoji that differ strongly from the local
+    background. Thin things (road edges, street names, the ring line) are opened away.
+    Nearby hits (a building and its owner badge) are merged into one.
+    """
+    small = cv2.resize(img, (SIZE[0] // 2, SIZE[1] // 2), interpolation=cv2.INTER_AREA)
+    bg = cv2.medianBlur(small, 31)
+    d = cv2.absdiff(small, bg).astype(np.int16).sum(2)
+    m = (d > 70).astype(np.uint8) * 255
+    m = cv2.morphologyEx(m, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
+    m = cv2.dilate(m, np.ones((5, 5), np.uint8))
+    n, _, st, cen = cv2.connectedComponentsWithStats(m)
+    pts = []
+    for i in range(1, n):
+        _, _, w, h, a = st[i]
+        x, y = int(cen[i][0] * 2), int(cen[i][1] * 2)
+        if a < 60 or a > 4000 or max(w, h) > 3.5 * min(w, h):
+            continue
+        if not (MAP_TOP < y < MAP_BOTTOM) or _in_panel(x, y):
+            continue
+        if (x - v.player[0]) ** 2 + (y - v.player[1]) ** 2 < 70 ** 2:  # the player itself
+            continue
+        pts.append((x, y))
+    merged = []
+    for p in pts:
+        if all((p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2 >= 45 ** 2 for q in merged):
+            merged.append(p)
+    return merged
+
+
+def bars(img):
+    """Yellow upgrade progress bars (shown above buildings while they upgrade)."""
+    hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
+    m = cv2.inRange(hsv, (18, 140, 200), (32, 255, 255))
+    n, _, st, cen = cv2.connectedComponentsWithStats(m)
+    out = []
+    for s, c in zip(st[1:], cen[1:]):
+        _, y, w, h, a = s
+        if 4 <= h <= 14 and w >= 2.2 * h and 30 <= a <= 900 and MAP_TOP < y < MAP_BOTTOM:
+            out.append((int(c[0]), int(c[1])))
+    return out
