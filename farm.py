@@ -19,9 +19,11 @@ from device import Device
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROADS = os.path.join(HERE, "data", "rotterdam_roads.json")
 
-BUILD_M = 80             # Build all plants close to the player (seen: ~50-100 m), not in the whole ~150 m ring
-STEP_DISTANCES = (80, 120)  # short hops to the next spot (m, straight line)
-VISITED_M = 70           # never pick a spot this close to one already tried
+RING_M = screen.RING_M   # ~150 m: Build all and Upgrade all work on everything inside this ring
+STEP_DISTANCES = (60, 90, 120, 160, 200)  # where the next ring centre is looked for (m, straight line)
+VISITED_M = 60           # never pick a spot this close to one already tried
+WALK_COST_M = 150        # 150 m more walking is worth one more free place in the ring
+UNKNOWN_CROWDING = 12.0  # a ring mostly off-screen so far counts as about half full
 UPGRADE_EVERY = 1.5      # seconds between Upgrade all presses (the gesture itself takes ~0.6 s)
 QUIET_ROUNDS = 3         # Upgrade alls in a row with no yellow bar = everything is maxed
 SPOT_MAX_MIN = 30        # never stay longer than this at one spot
@@ -60,17 +62,17 @@ class World:
         self.seen.append(box)
 
     def _seen_fraction(self, e, n):
-        pts = [(e + BUILD_M * r * math.cos(a), n + BUILD_M * r * math.sin(a))
+        pts = [(e + RING_M * r * math.cos(a), n + RING_M * r * math.sin(a))
                for r in (0.0, 0.5, 0.9) for a in [k * math.pi / 6 for k in range(12 if r else 1)]]
         inside = sum(any(b[0] <= x <= b[2] and b[1] <= y <= b[3] for b in self.seen) for x, y in pts)
         return inside / len(pts)
 
     def crowding(self, e, n):
-        """Estimated buildings within BUILD_M of (e, n); unknown areas count as half full."""
+        """Estimated buildings in a ring centred at (e, n); unknown areas count as half full."""
         frac = self._seen_fraction(e, n)
-        count = sum((o[0] - e) ** 2 + (o[1] - n) ** 2 <= BUILD_M ** 2 for o in self.objects)
+        count = sum((o[0] - e) ** 2 + (o[1] - n) ** 2 <= RING_M ** 2 for o in self.objects)
         if frac < 0.25:
-            return 4.0
+            return UNKNOWN_CROWDING
         return count / frac
 
     def next_spot(self, pos, graph):
@@ -92,9 +94,10 @@ class World:
                 road_m = geo.path_length(route)
                 if road_m > 3 * dist + 60:  # the road goes far around (water, rails): skip
                     continue
-                score = self.crowding(e, n) + road_m / 60.0
+                crowd = self.crowding(e, n)
+                score = crowd + road_m / WALK_COST_M
                 if best is None or score < best[0]:
-                    best = (score, graph.coords[node], k * 22.5, round(road_m))
+                    best = (score, graph.coords[node], k * 22.5, round(road_m), crowd)
         return best
 
 
@@ -212,6 +215,8 @@ async def main(args):
             try:
                 img = await screen_on_map(dev)
                 world.add_view(pos, img)
+                v = screen.view(img)
+                log(f"here: {len(v.in_ring(screen.objects(img, v), 0))} buildings in the ring")
                 if not args.dry_run:
                     if await farm_here(dev):
                         idle = 0
@@ -226,8 +231,8 @@ async def main(args):
                 if spot is None:
                     log("no reachable spot left around here, stopping")
                     break
-                score, goal, heading, dist = spot
-                log(f"next spot towards {heading:.0f}°, {dist} m by road (score {score:.1f})")
+                score, goal, heading, dist, crowd = spot
+                log(f"next spot towards {heading:.0f}°, {dist} m by road, ~{crowd:.0f} buildings in its ring")
                 pos = await walk(dev, graph, pos, goal, args.dry_run)
                 if args.dry_run:
                     break
