@@ -165,7 +165,7 @@ def plants(img, v):
     m = cv2.dilate(m, np.ones((5, 5), np.uint8))
     n, _, st, cen = cv2.connectedComponentsWithStats(m)
     out = []
-    lo, hi = (11 * f) ** 2, (60 * f) ** 2
+    lo, hi = 150, 3600  # emoji shrink much less than the ring when zoomed out (🌵 ~37 px)
     for i in range(1, n):
         _, _, w, hh, a = st[i]
         x, y = int(cen[i][0]), int(cen[i][1])

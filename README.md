@@ -13,6 +13,17 @@
 5. Repeats. Ctrl+C stops it and the player keeps standing where it is. After 8 spots in a row
    where nothing got built or upgraded (out of money?) it stops by itself.
 
+**Modes** (`--mode`, how the next spot is picked):
+
+| mode | goes to |
+|------|---------|
+| `auto` (default) | empty rings first; when no really empty ring is near, rings with low-level plants |
+| `empty` | the emptiest ring nearby, the most room for Build all |
+| `upgrade` | the ring with the most low-level plants (🌵🌻🌹🌺🍄🌳🌲🎄) to push up to 🗿 |
+
+🗿 and everything above it (mountains, castles) is gray and left alone; low-level plants are
+told apart by colour. More modes can be added in `World.next_spot`.
+
 It waits and touches nothing while a menu or popup is open. If the phone drops off (Wi-Fi,
 cable) it keeps retrying every 5 s; GeoShim holds the player on its last point meanwhile.
 
@@ -26,7 +37,8 @@ pip install -r requirements.txt
 # road data, once (whole municipality of Rotterdam, ~31 MB):
 curl --data-urlencode "data@data/rotterdam_roads.overpassql" https://overpass-api.de/api/interpreter -o data/rotterdam_roads.json
 python3 farm.py --dry-run   # reads the screen and plans the first walk, moves/touches nothing
-python3 farm.py             # or double-click run_farm.command
+python3 farm.py             # or double-click run_farm.command (mode auto)
+python3 farm.py --mode upgrade
 ```
 
 On the phone: GeoShim (active, `/var/jb/usr/local/bin/geoshim`), ZXTouch, OpenSSH with key login

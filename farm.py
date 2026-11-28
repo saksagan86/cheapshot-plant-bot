@@ -1,9 +1,15 @@
 #!/usr/bin/env python3
-"""Plant farm loop: find an empty spot nearby, walk there on real roads, Build all once,
+"""Plant farm loop: pick a spot nearby, walk there on real roads, Build all once,
 Upgrade all until nothing upgrades any more (buildings maxed to 🗿), then on to the next spot.
 
-Walking copies GeoShim's route mode: ~5 km/h, one small step about every 0.9 s, never a jump.
-Usage:  python3 farm.py               (Ctrl+C stops; the player stays standing where it is)
+Modes (how the next spot is picked):
+  empty    the emptiest ring nearby (most room for Build all)
+  upgrade  the ring with the most low-level plants (🌵🌻🌹🌺🍄🌳🌲🎄) to push up to 🗿
+  auto     empty first; once no really empty ring is near, upgrade (default)
+🗿 and everything above it (mountains, castles) is left alone.
+
+Walking copies GeoShim's route mode: small steps about every 0.9 s, never a jump.
+Usage:  python3 farm.py [--mode auto|empty|upgrade]   (Ctrl+C stops; the player stays where it is)
         python3 farm.py --dry-run     (reads the screen and plans the next walk, moves/touches nothing)
 """
 import argparse
@@ -24,6 +30,8 @@ STEP_DISTANCES = (60, 90, 120, 160, 200)  # where the next ring centre is looked
 VISITED_M = 60           # never pick a spot this close to one already tried
 WALK_COST_M = 150        # 150 m more walking is worth one more free place in the ring
 UNKNOWN_CROWDING = 12.0  # a ring mostly off-screen so far counts as about half full
+EMPTY_ENOUGH = 15        # auto mode: a ring with at most this many buildings still counts as empty
+MIN_PLANTS = 3           # upgrade mode: only walk to rings with at least this many low-level plants
 UPGRADE_EVERY = 1.5      # seconds between Upgrade all presses (the gesture itself takes ~0.6 s)
 QUIET_SEC = 25           # no yellow bar seen for this long = everything here is maxed
 MIN_STAY_SEC = 60        # low-level upgrades finish in a second or two, between two (slow) screenshots
@@ -45,6 +53,7 @@ class World:
     def __init__(self, origin):
         self.origin = origin
         self.objects = []    # (east, north) of buildings
+        self.plants = []     # (east, north) of low-level plants (🌵..🎄)
         self.seen = []       # (e0, n0, e1, n1) boxes of map that were on screen
         self.visited = []    # (east, north) of spots done or rejected
 
@@ -55,11 +64,16 @@ class World:
         pe, pn = geo.local_m(self.origin, pos)
         e0, n0, e1, n1 = v.visible_box_m()
         box = (pe + e0, pn + n0, pe + e1, pn + n1)
-        self.objects = [o for o in self.objects
-                        if not (box[0] <= o[0] <= box[2] and box[1] <= o[1] <= box[3])]
+        def inside(o):
+            return box[0] <= o[0] <= box[2] and box[1] <= o[1] <= box[3]
+        self.objects = [o for o in self.objects if not inside(o)]
+        self.plants = [o for o in self.plants if not inside(o)]
         for x, y in screen.objects(img, v):
             de, dn = v.to_metres(x, y)
             self.objects.append((pe + de, pn + dn))
+        for x, y in screen.plants(img, v):
+            de, dn = v.to_metres(x, y)
+            self.plants.append((pe + de, pn + dn))
         self.seen.append(box)
 
     def _seen_fraction(self, e, n):
@@ -76,7 +90,18 @@ class World:
             return UNKNOWN_CROWDING
         return count / frac
 
-    def next_spot(self, pos, graph):
+    def plants_in(self, e, n):
+        """Low-level plants seen in a ring centred at (e, n) (unseen parts count as none)."""
+        return sum((o[0] - e) ** 2 + (o[1] - n) ** 2 <= RING_M ** 2 for o in self.plants)
+
+    def next_spot(self, pos, graph, mode):
+        """(mode used, (score, goal, heading, road metres, buildings, plants)) or (mode, None)."""
+        if mode == "auto":
+            empty = self.next_spot(pos, graph, "empty")[1]
+            if empty and empty[4] <= EMPTY_ENOUGH:
+                return "empty", empty
+            up = self.next_spot(pos, graph, "upgrade")[1]
+            return ("upgrade", up) if up else ("empty", empty)
         pe, pn = geo.local_m(self.origin, pos)
         best = None
         for dist in STEP_DISTANCES:
@@ -95,11 +120,16 @@ class World:
                 road_m = geo.path_length(route)
                 if road_m > 3 * dist + 60:  # the road goes far around (water, rails): skip
                     continue
-                crowd = self.crowding(e, n)
-                score = crowd + road_m / WALK_COST_M
+                crowd, plants = self.crowding(e, n), self.plants_in(e, n)
+                if mode == "empty":
+                    score = crowd + road_m / WALK_COST_M
+                else:
+                    if plants < MIN_PLANTS:
+                        continue
+                    score = -plants + road_m / WALK_COST_M
                 if best is None or score < best[0]:
-                    best = (score, graph.coords[node], k * 22.5, round(road_m), crowd)
-        return best
+                    best = (score, graph.coords[node], k * 22.5, round(road_m), crowd, plants)
+        return mode, best
 
 
 async def walk(dev, graph, start, goal, dry_run):
@@ -211,14 +241,15 @@ async def main(args):
     pos = await dev.position()
     world = World(pos)
     idle = 0
-    log("started", "(dry run)" if args.dry_run else "")
+    log(f"started, mode {args.mode}", "(dry run)" if args.dry_run else "")
     try:
         while True:
             try:
                 img = await screen_on_map(dev)
                 world.add_view(pos, img)
                 v = screen.view(img)
-                log(f"here: {len(v.in_ring(screen.objects(img, v), 0))} buildings in the ring")
+                log(f"here: {len(v.in_ring(screen.objects(img, v), 0))} buildings, "
+                    f"{len(v.in_ring(screen.plants(img, v), 0))} low-level plants in the ring")
                 if not args.dry_run:
                     if await farm_here(dev):
                         idle = 0
@@ -229,12 +260,13 @@ async def main(args):
                             break
                     world.add_view(pos, await screen_on_map(dev))
                 world.visited.append(geo.local_m(world.origin, pos))
-                spot = world.next_spot(pos, graph)
+                used, spot = world.next_spot(pos, graph, args.mode)
                 if spot is None:
                     log("no reachable spot left around here, stopping")
                     break
-                score, goal, heading, dist, crowd = spot
-                log(f"next spot towards {heading:.0f}°, {dist} m by road, ~{crowd:.0f} buildings in its ring")
+                score, goal, heading, dist, crowd, plants = spot
+                log(f"[{used}] next spot towards {heading:.0f}°, {dist} m by road: "
+                    f"~{crowd:.0f} buildings, {plants} low-level plants in its ring")
                 pos = await walk(dev, graph, pos, goal, args.dry_run)
                 if args.dry_run:
                     break
@@ -262,6 +294,8 @@ async def main(args):
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--mode", choices=("auto", "empty", "upgrade"), default="auto",
+                    help="auto: empty spots first, then low-level plants (default)")
     ap.add_argument("--dry-run", action="store_true", help="read and plan only, move/touch nothing")
     try:
         asyncio.run(main(ap.parse_args()))
