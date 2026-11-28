@@ -1,0 +1,64 @@
+# Cheap Shot plant bot
+
+Plants and upgrades for you in the iPhone game Cheap Shot. Stand on an empty spot where you can
+plant, start it, and it:
+
+1. presses the chat bubble (…), slides to **📍 Build all** and lets go, once;
+2. then every ~2 s presses the bubble, slides to **Up!** (Upgrade all) and lets go, until stopped.
+
+Tested on 2026-11-28 on an iPhone 11 (iOS 15.5, 828x1792): Build all planted a row of 🌵, and
+10 Upgrade alls in 20 s turned them into 🌻, 🍄 into 🌳 and 🌹 into 🌺.
+
+It only ever touches the bubble and those two buttons. The other commands in the bubble menu are
+never used.
+
+## Requirements
+
+- Jailbroken iPhone with **roothide** (Dopamine roothide / Serotonin) or rootless, iOS 15 to 18.
+- **ZXTouch** (rootless/roothide fork) installed on the phone. It runs a touch service on port 6000.
+  Direct link for roothide:
+  `https://github.com/epic0001/zxtouchrootless/releases/download/v1.0.1/com.zjx.ioscontrol_1.0.1_roothide.deb`
+  (use the `_rootless.deb` for rootless Dopamine). Install with Sileo, or in NewTerm:
+  `sudo dpkg -i <file>.deb && killall -9 SpringBoard`.
+- Python 3 (standard library only). From the Mac, or `python3` from Sileo to run on the phone.
+- Portrait screen, game open on the map. The coordinates are for 828x1792 (iPhone 11 / XR) and
+  are scaled for other screens with the same shape; other shapes are refused.
+
+Port 6000 lets anything on the same network send touches to the phone, so don't leave ZXTouch
+running on school, café or other shared Wi-Fi.
+
+## Run from a Mac over USB
+
+```sh
+pip install pymobiledevice3            # once
+pymobiledevice3 usbmux forward 6000 6000   # leave running in its own window
+python3 plant_bot.py --action build-then-upgrade --count 0
+```
+
+## Run on the phone itself (no computer)
+
+Copy `plant_bot.py` to the phone (for example with `scp`, or download it in Safari), then in
+NewTerm:
+
+```sh
+python3 plant_bot.py --action build-then-upgrade --count 0
+```
+
+Ctrl+C stops it. The finger is always lifted, also when it is stopped mid-gesture.
+
+## Options
+
+```
+--action build               one Build all
+--action upgrade             Upgrade all (--count times)
+--action build-then-upgrade  one Build all, then Upgrade all (--count times; 0 = forever)
+--interval 1.5               seconds between upgrades (each gesture itself takes ~0.6 s)
+--dry-run                    print the gesture points, touch nothing
+--host 127.0.0.1             ZXTouch address (keep it on loopback / USB forward)
+```
+
+Tests (no phone needed): `python3 -m unittest test_plant_bot`.
+
+## Reference images
+
+`images/` has the chat bubble, 📍 Build all and Up! buttons cut from an iPhone 11 screenshot.
