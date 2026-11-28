@@ -26,7 +26,7 @@ pip install -r requirements.txt
 # road data, once (whole municipality of Rotterdam, ~31 MB):
 curl --data-urlencode "data@data/rotterdam_roads.overpassql" https://overpass-api.de/api/interpreter -o data/rotterdam_roads.json
 python3 farm.py --dry-run   # reads the screen and plans the first walk, moves/touches nothing
-python3 farm.py
+python3 farm.py             # or double-click run_farm.command
 ```
 
 On the phone: GeoShim (active, `/var/jb/usr/local/bin/geoshim`), ZXTouch, OpenSSH with key login
