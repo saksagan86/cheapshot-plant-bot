@@ -138,27 +138,48 @@ async def screen_on_map(dev, wait_sec=120):
 
 
 async def farm_here(dev):
-    """Build all once, then Upgrade all until no yellow bar shows up any more."""
+    """Build all once, then Upgrade all until no yellow bar shows up any more.
+
+    Pressing and looking run side by side: a screenshot takes 3-4 s over Wi-Fi, so waiting for
+    one after every press would slow the pressing down to one every ~6 s.
+    """
     await screen_on_map(dev)
-    dev.gesture("build")
+    await asyncio.to_thread(dev.gesture, "build")
     log("Build all")
     await asyncio.sleep(2.0)
-    quiet, presses, busy, t0 = 0, 0, 0, time.monotonic()
-    while quiet < QUIET_ROUNDS:
-        if time.monotonic() - t0 > SPOT_MAX_MIN * 60:
-            log(f"still upgrading after {SPOT_MAX_MIN} min, moving on")
-            break
-        await screen_on_map(dev)
-        dev.gesture("upgrade")
-        presses += 1
-        await asyncio.sleep(0.8)
-        img = await dev.screenshot()
-        bars = screen.bars(img)  # anywhere on the map: Upgrade all also reaches plants outside the ring
-        quiet = 0 if bars else quiet + 1
-        busy += bool(bars)
-        await asyncio.sleep(max(0.0, UPGRADE_EVERY - 0.8))
+    t0 = time.monotonic()
+    state = {"presses": 0, "on_map": True, "seen_at": time.monotonic(), "done": False}
+
+    async def press():
+        while not state["done"]:
+            fresh = time.monotonic() - state["seen_at"] < 8.0
+            if state["on_map"] and fresh:  # never press blind or over a menu/popup
+                await asyncio.to_thread(dev.gesture, "upgrade")
+                state["presses"] += 1
+            await asyncio.sleep(UPGRADE_EVERY)
+
+    presser = asyncio.create_task(press())
+    quiet, busy = 0, 0
+    try:
+        while quiet < QUIET_ROUNDS:
+            if time.monotonic() - t0 > SPOT_MAX_MIN * 60:
+                log(f"still upgrading after {SPOT_MAX_MIN} min, moving on")
+                break
+            if presser.done():
+                presser.result()  # re-raises a lost connection
+            img = await dev.screenshot()
+            state["seen_at"] = time.monotonic()
+            state["on_map"] = screen.on_map(img)
+            if not state["on_map"]:
+                continue
+            bars = screen.bars(img)  # anywhere on the map: Upgrade all also reaches plants outside the ring
+            quiet = 0 if bars else quiet + 1
+            busy += bool(bars)
+    finally:
+        state["done"] = True
+        await presser
     if busy:
-        log(f"done here: {presses} Upgrade alls ({busy} with upgrade bars) in {(time.monotonic() - t0) / 60:.1f} min")
+        log(f"done here: {state['presses']} Upgrade alls ({busy} checks with bars) in {(time.monotonic() - t0) / 60:.1f} min")
     else:
         log("nothing built or upgraded here (full, or out of money?)")
     return busy
