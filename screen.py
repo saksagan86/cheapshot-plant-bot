@@ -87,7 +87,7 @@ def find_ring(img, player):
     hist, edges = np.histogram(d, bins=np.arange(100, 700, 2))
     score = hist / (2 * np.pi * (edges[:-1] + 1))
     i = int(np.argmax(score))
-    if score[i] < 0.35 or score[i] < 5 * np.median(score):
+    if score[i] < 0.35 or score[i] < 3 * np.median(score):  # crowded maps raise the median
         return None
     return int(edges[i] + 1)
 
@@ -105,29 +105,32 @@ def objects(img, v):
 
     The map itself is flat colour; buildings are emoji that differ strongly from the local
     background. Thin things (road edges, street names, the ring line) are opened away.
-    Nearby hits (a building and its owner badge) are merged into one.
+    Nearby hits (a building and its owner badge) are merged into one. Emoji shrink when the map
+    zooms out, so sizes and the merge distance scale with the ring.
     """
+    f = max(0.35, min(1.0, v.ring_px / DEFAULT_RING_PX))
+    k = 5 if f > 0.7 else 3
     small = cv2.resize(img, (SIZE[0] // 2, SIZE[1] // 2), interpolation=cv2.INTER_AREA)
     bg = cv2.medianBlur(small, 31)
     d = cv2.absdiff(small, bg).astype(np.int16).sum(2)
     m = (d > 70).astype(np.uint8) * 255
-    m = cv2.morphologyEx(m, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
-    m = cv2.dilate(m, np.ones((5, 5), np.uint8))
+    m = cv2.morphologyEx(m, cv2.MORPH_OPEN, np.ones((k, k), np.uint8))
+    m = cv2.dilate(m, np.ones((k, k), np.uint8))
     n, _, st, cen = cv2.connectedComponentsWithStats(m)
     pts = []
     for i in range(1, n):
         _, _, w, h, a = st[i]
         x, y = int(cen[i][0] * 2), int(cen[i][1] * 2)
-        if a < 60 or a > 4000 or max(w, h) > 3.5 * min(w, h):
+        if a < 60 * f * f or a > 4000 or max(w, h) > 3.5 * min(w, h):
             continue
         if not (MAP_TOP < y < MAP_BOTTOM) or _in_panel(x, y):
             continue
-        if (x - v.player[0]) ** 2 + (y - v.player[1]) ** 2 < 70 ** 2:  # the player itself
+        if (x - v.player[0]) ** 2 + (y - v.player[1]) ** 2 < (70 * f) ** 2:  # the player itself
             continue
         pts.append((x, y))
-    merged = []
+    merged, r2 = [], (45 * f) ** 2
     for p in pts:
-        if all((p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2 >= 45 ** 2 for q in merged):
+        if all((p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2 >= r2 for q in merged):
             merged.append(p)
     return merged
 
