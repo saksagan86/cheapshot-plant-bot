@@ -146,3 +146,32 @@ def bars(img):
         if 4 <= h <= 14 and w >= 2.2 * h and 30 <= a <= 900 and MAP_TOP < y < MAP_BOTTOM:
             out.append((int(c[0]), int(c[1])))
     return out
+
+
+def plants(img, v):
+    """Screen points of low-level plants (🌵🌻🌹🌺🍄🌳🌲🎄): the colourful buildings.
+
+    🗿 and everything above it (mountains, castles) is gray, so colour alone tells them apart.
+    Left out: orange/brown (upgrade glow, roads), blue (water), the HUD and side buttons.
+    Pickups and animals on the map can add a few false hits; good enough to rank places.
+    """
+    f = max(0.35, min(1.0, v.ring_px / DEFAULT_RING_PX))
+    hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
+    h, s, val = hsv[..., 0], hsv[..., 1], hsv[..., 2]
+    m = ((s > 100) & (val > 45) & ~((h >= 8) & (h <= 22)) & ~((h >= 90) & (h <= 130))).astype(np.uint8)
+    m[:MAP_TOP] = 0
+    m[MAP_BOTTOM:] = 0
+    m = cv2.morphologyEx(m, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+    m = cv2.dilate(m, np.ones((5, 5), np.uint8))
+    n, _, st, cen = cv2.connectedComponentsWithStats(m)
+    out = []
+    lo, hi = (11 * f) ** 2, (60 * f) ** 2
+    for i in range(1, n):
+        _, _, w, hh, a = st[i]
+        x, y = int(cen[i][0]), int(cen[i][1])
+        if not (lo <= a <= hi) or max(w, hh) > 2.5 * min(w, hh) or _in_panel(x, y):
+            continue
+        if (x - v.player[0]) ** 2 + (y - v.player[1]) ** 2 < (60 * f) ** 2:
+            continue
+        out.append((x, y))
+    return out
