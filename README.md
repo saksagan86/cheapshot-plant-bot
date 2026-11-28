@@ -4,8 +4,8 @@
 
 1. Reads the map: finds the player, the build ring (~150 m) and every building on screen.
 2. If the ring is empty enough (at most 4 buildings), it does **📍 Build all** once, then
-   **Up!** (Upgrade all) every ~2 s until three presses in a row show no yellow upgrade bar,
-   which means everything there is maxed (🗿).
+   **Up!** (Upgrade all) every ~1.5 s, staying at least 60 s and until no yellow upgrade bar
+   has shown up for 25 s, which means everything there is maxed (🗿).
 3. Picks the next spot 80-120 m away (scored by real road distance and how crowded it is),
    never one already tried, and only where a walkable road is close.
 4. **Walks there on real roads** (OpenStreetMap, A*), the same way GeoShim's route mode does:

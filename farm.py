@@ -25,7 +25,8 @@ VISITED_M = 60           # never pick a spot this close to one already tried
 WALK_COST_M = 150        # 150 m more walking is worth one more free place in the ring
 UNKNOWN_CROWDING = 12.0  # a ring mostly off-screen so far counts as about half full
 UPGRADE_EVERY = 1.5      # seconds between Upgrade all presses (the gesture itself takes ~0.6 s)
-QUIET_ROUNDS = 3         # Upgrade alls in a row with no yellow bar = everything is maxed
+QUIET_SEC = 25           # no yellow bar seen for this long = everything here is maxed
+MIN_STAY_SEC = 60        # low-level upgrades finish in a second or two, between two (slow) screenshots
 SPOT_MAX_MIN = 30        # never stay longer than this at one spot
 CAMERA_SETTLE = 5.0      # the camera re-centres on the player a few seconds after it stops
 
@@ -162,9 +163,9 @@ async def farm_here(dev):
             await asyncio.sleep(UPGRADE_EVERY)
 
     presser = asyncio.create_task(press())
-    quiet, busy = 0, 0
+    busy, last_bar = 0, time.monotonic()
     try:
-        while quiet < QUIET_ROUNDS:
+        while time.monotonic() - last_bar < QUIET_SEC or time.monotonic() - t0 < MIN_STAY_SEC:
             if time.monotonic() - t0 > SPOT_MAX_MIN * 60:
                 log(f"still upgrading after {SPOT_MAX_MIN} min, moving on")
                 break
@@ -176,8 +177,9 @@ async def farm_here(dev):
             if not state["on_map"]:
                 continue
             bars = screen.bars(img)  # anywhere on the map: Upgrade all also reaches plants outside the ring
-            quiet = 0 if bars else quiet + 1
-            busy += bool(bars)
+            if bars:
+                busy += 1
+                last_bar = time.monotonic()
     finally:
         state["done"] = True
         await presser
