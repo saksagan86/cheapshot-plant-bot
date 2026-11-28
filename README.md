@@ -6,13 +6,20 @@
 2. If the ring is empty enough (at most 4 buildings), it does **📍 Build all** once, then
    **Up!** (Upgrade all) every ~2 s until three presses in a row show no yellow upgrade bar,
    which means everything there is maxed (🗿).
-3. Picks the next spot ~250-330 m away with the fewest known buildings, never one already done,
-   and only where a walkable road is close.
+3. Picks the next spot 80-120 m away (scored by real road distance and how crowded it is),
+   never one already tried, and only where a walkable road is close.
 4. **Walks there on real roads** (OpenStreetMap, A*), the same way GeoShim's route mode does:
-   5 km/h, one small step about every 0.9 s with speed and heading. It never jumps.
-5. Repeats. Ctrl+C stops it and the player keeps standing where it is.
+   9 km/h (`geo.WALK_KMH`), one small step about every 0.9 s with speed and heading. It never jumps.
+5. Repeats. Ctrl+C stops it and the player keeps standing where it is. After 8 spots in a row
+   where nothing got built or upgraded (out of money?) it stops by itself.
 
-It waits and touches nothing while a menu or popup is open. Needs the USB cable to the Mac.
+It waits and touches nothing while a menu or popup is open. If the phone drops off (Wi-Fi,
+cable) it keeps retrying every 5 s; GeoShim holds the player on its last point meanwhile.
+
+**USB or Wi-Fi.** Over Wi-Fi the Mac and phone must be on the same (home) network, with Wi-Fi
+connections switched on once while the cable is plugged in:
+`pymobiledevice3 lockdown wifi-connections on`. ZXTouch only accepts local connections, so it is
+reached through an SSH tunnel; nothing extra is opened on the network.
 
 ```sh
 pip install -r requirements.txt

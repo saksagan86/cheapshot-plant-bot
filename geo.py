@@ -10,7 +10,7 @@ import os
 import pickle
 
 EARTH_M = 6371008.8
-WALK_KMH = 5.0
+WALK_KMH = 9.0
 TICK_SEC = 0.9
 
 

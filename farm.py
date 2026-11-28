@@ -19,10 +19,9 @@ from device import Device
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROADS = os.path.join(HERE, "data", "rotterdam_roads.json")
 
-EMPTY_MAX = 4            # a spot is empty when at most this many buildings stand in the build ring
-RING_M = screen.RING_M   # ~150 m
-STEP_DISTANCES = (250, 330)  # how far away the next spot is looked for (m)
-VISITED_M = 200          # never pick a spot this close to one already done
+BUILD_M = 80             # Build all plants close to the player (seen: ~50-100 m), not in the whole ~150 m ring
+STEP_DISTANCES = (80, 120)  # short hops to the next spot (m, straight line)
+VISITED_M = 70           # never pick a spot this close to one already tried
 UPGRADE_EVERY = 1.5      # seconds between Upgrade all presses (the gesture itself takes ~0.6 s)
 QUIET_ROUNDS = 3         # Upgrade alls in a row with no yellow bar = everything is maxed
 SPOT_MAX_MIN = 30        # never stay longer than this at one spot
@@ -61,17 +60,17 @@ class World:
         self.seen.append(box)
 
     def _seen_fraction(self, e, n):
-        pts = [(e + RING_M * r * math.cos(a), n + RING_M * r * math.sin(a))
+        pts = [(e + BUILD_M * r * math.cos(a), n + BUILD_M * r * math.sin(a))
                for r in (0.0, 0.5, 0.9) for a in [k * math.pi / 6 for k in range(12 if r else 1)]]
         inside = sum(any(b[0] <= x <= b[2] and b[1] <= y <= b[3] for b in self.seen) for x, y in pts)
         return inside / len(pts)
 
     def crowding(self, e, n):
-        """Estimated buildings in a ring centred at (e, n); unknown areas count as half full."""
+        """Estimated buildings within BUILD_M of (e, n); unknown areas count as half full."""
         frac = self._seen_fraction(e, n)
-        count = sum((o[0] - e) ** 2 + (o[1] - n) ** 2 <= RING_M ** 2 for o in self.objects)
+        count = sum((o[0] - e) ** 2 + (o[1] - n) ** 2 <= BUILD_M ** 2 for o in self.objects)
         if frac < 0.25:
-            return 8.0
+            return 4.0
         return count / frac
 
     def next_spot(self, pos, graph):
@@ -84,12 +83,18 @@ class World:
                 if any((v[0] - e) ** 2 + (v[1] - n) ** 2 < VISITED_M ** 2 for v in self.visited):
                     continue
                 target = geo.offset(self.origin, e, n)
-                node = graph.nearest(target, max_m=60)
+                node = graph.nearest(target, max_m=40)
                 if node is None:  # water, rails, no walkable road nearby
                     continue
-                score = self.crowding(e, n) + dist / 200.0
+                route = graph.route(pos, graph.coords[node])
+                if not route:
+                    continue
+                road_m = geo.path_length(route)
+                if road_m > 3 * dist + 60:  # the road goes far around (water, rails): skip
+                    continue
+                score = self.crowding(e, n) + road_m / 60.0
                 if best is None or score < best[0]:
-                    best = (score, graph.coords[node], k * 22.5, dist)
+                    best = (score, graph.coords[node], k * 22.5, round(road_m))
         return best
 
 
@@ -138,7 +143,7 @@ async def farm_here(dev):
     dev.gesture("build")
     log("Build all")
     await asyncio.sleep(2.0)
-    quiet, presses, t0 = 0, 0, time.monotonic()
+    quiet, presses, busy, t0 = 0, 0, 0, time.monotonic()
     while quiet < QUIET_ROUNDS:
         if time.monotonic() - t0 > SPOT_MAX_MIN * 60:
             log(f"still upgrading after {SPOT_MAX_MIN} min, moving on")
@@ -148,43 +153,75 @@ async def farm_here(dev):
         presses += 1
         await asyncio.sleep(0.8)
         img = await dev.screenshot()
-        bars = screen.view(img).in_ring(screen.bars(img))
+        bars = screen.bars(img)  # anywhere on the map: Upgrade all also reaches plants outside the ring
         quiet = 0 if bars else quiet + 1
+        busy += bool(bars)
         await asyncio.sleep(max(0.0, UPGRADE_EVERY - 0.8))
-    log(f"done here: {presses} Upgrade alls in {(time.monotonic() - t0) / 60:.1f} min")
-    return presses
+    if busy:
+        log(f"done here: {presses} Upgrade alls ({busy} with upgrade bars) in {(time.monotonic() - t0) / 60:.1f} min")
+    else:
+        log("nothing built or upgraded here (full, or out of money?)")
+    return busy
+
+
+async def connect():
+    """Open the phone, retrying every 5 s while it is unreachable (cable out, Wi-Fi gone, locked)."""
+    warned = False
+    while True:
+        dev = Device()
+        try:
+            return await dev.open()
+        except Exception as e:
+            dev.close()
+            if not warned:
+                log(f"phone not reachable ({type(e).__name__}: {e}), retrying every 5 s")
+                warned = True
+            await asyncio.sleep(5)
 
 
 async def main(args):
     graph = geo.RoadGraph(ROADS)
-    dev = await Device().open()
+    dev = await connect()
     pos = await dev.position()
     world = World(pos)
+    idle = 0
     log("started", "(dry run)" if args.dry_run else "")
     try:
         while True:
-            img = await screen_on_map(dev)
-            world.add_view(pos, img)
-            v = screen.view(img)
-            here = len(v.in_ring(screen.objects(img, v), 0))
-            if here <= EMPTY_MAX:
-                log(f"{here} buildings in the ring: empty enough, planting")
+            try:
+                img = await screen_on_map(dev)
+                world.add_view(pos, img)
                 if not args.dry_run:
-                    await farm_here(dev)
+                    if await farm_here(dev):
+                        idle = 0
+                    else:
+                        idle += 1
+                        if idle >= 8:
+                            log("8 spots in a row with nothing to build or upgrade: out of money? stopping")
+                            break
                     world.add_view(pos, await screen_on_map(dev))
-            else:
-                log(f"{here} buildings in the ring: full, looking further")
-            world.visited.append(geo.local_m(world.origin, pos))
-            spot = world.next_spot(pos, graph)
-            if spot is None:
-                log("no reachable spot left around here, stopping")
-                break
-            score, goal, heading, dist = spot
-            log(f"next spot ~{dist} m towards {heading:.0f}° (crowding {score:.1f})")
-            pos = await walk(dev, graph, pos, goal, args.dry_run)
-            if args.dry_run:
-                break
-            await asyncio.sleep(CAMERA_SETTLE)
+                world.visited.append(geo.local_m(world.origin, pos))
+                spot = world.next_spot(pos, graph)
+                if spot is None:
+                    log("no reachable spot left around here, stopping")
+                    break
+                score, goal, heading, dist = spot
+                log(f"next spot towards {heading:.0f}°, {dist} m by road (score {score:.1f})")
+                pos = await walk(dev, graph, pos, goal, args.dry_run)
+                if args.dry_run:
+                    break
+                await asyncio.sleep(CAMERA_SETTLE)
+            except (asyncio.CancelledError, KeyboardInterrupt):
+                raise
+            except Exception as e:
+                # Lost the phone (Wi-Fi/cable) or the game: GeoShim keeps the player on its last
+                # point, so nothing moves meanwhile. Reconnect, stand still where it is, carry on.
+                log(f"connection lost ({type(e).__name__}: {e})")
+                dev.close()
+                dev = await connect()
+                pos = await dev.position()
+                await dev.move(pos, 0, -1)
+                log("reconnected, carrying on from here")
     finally:
         if not args.dry_run:
             try:  # stop walking where the player is right now (never back to an older point)

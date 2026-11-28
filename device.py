@@ -1,7 +1,8 @@
-"""The phone, over USB: GeoShim through SSH, screenshots, and ZXTouch gestures.
+"""The phone, over USB or Wi-Fi: GeoShim through SSH, screenshots, and ZXTouch gestures.
 
 Needs on the phone: OpenSSH (key login for mobile), GeoShim, ZXTouch. On the Mac: pymobiledevice3.
-USB ports are forwarded with `pymobiledevice3 usbmux forward` (started here if not running).
+SSH is reached with `pymobiledevice3 usbmux forward` (USB or Wi-Fi, started here if not running).
+ZXTouch only accepts connections from the phone itself, so it is reached through an SSH tunnel.
 """
 import asyncio
 import json
@@ -18,10 +19,11 @@ from pymobiledevice3.services.screenshot import ScreenshotService
 
 import plant_bot
 
-SSH_PORT, ZX_PORT = 2222, 6000
+SSH_PORT, ZX_PORT = 2222, 16000  # local ports: SSH via usbmux, ZXTouch via an SSH tunnel
 GEOSHIM = "/var/jb/usr/local/bin/geoshim"
 SSH = ["ssh", "-p", str(SSH_PORT), "-o", "BatchMode=yes", "-o", "ConnectTimeout=5",
        "-o", "ControlMaster=auto", "-o", "ControlPath=~/.ssh/cm-plantbot-%p", "-o", "ControlPersist=120",
+       "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=2",  # drop a dead Wi-Fi link fast
        "mobile@127.0.0.1"]
 
 
@@ -40,15 +42,24 @@ class Device:
         self.zx = None
 
     async def open(self):
-        for local, remote in ((SSH_PORT, 22), (ZX_PORT, 6000)):
-            if not _port_open(local):
-                self.forwarders.append(subprocess.Popen(
-                    [sys.executable, "-m", "pymobiledevice3", "usbmux", "forward", str(local), str(remote)],
-                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
-        for _ in range(20):
-            if _port_open(SSH_PORT) and _port_open(ZX_PORT):
-                break
-            await asyncio.sleep(0.5)
+        if not _port_open(SSH_PORT):
+            self.forwarders.append(subprocess.Popen(
+                [sys.executable, "-m", "pymobiledevice3", "usbmux", "forward", str(SSH_PORT), "22"],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+            for _ in range(20):
+                if _port_open(SSH_PORT):
+                    break
+                await asyncio.sleep(0.5)
+        if not _port_open(ZX_PORT):
+            self.forwarders.append(subprocess.Popen(
+                ["ssh", "-p", str(SSH_PORT), "-o", "BatchMode=yes", "-o", "ConnectTimeout=5",
+                 "-o", "ControlMaster=no", "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=2",
+                 "-o", "ExitOnForwardFailure=yes", "-N", "-L", f"{ZX_PORT}:127.0.0.1:6000", "mobile@127.0.0.1"],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+            for _ in range(20):
+                if _port_open(ZX_PORT):
+                    break
+                await asyncio.sleep(0.5)
         self.shots = ScreenshotService(await create_using_usbmux())
         await self.shots.__aenter__()
         self.zx = plant_bot.ZXTouch("127.0.0.1", ZX_PORT)
