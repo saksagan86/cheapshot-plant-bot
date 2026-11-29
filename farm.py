@@ -427,7 +427,11 @@ async def main(args):
                 world.visited.append(geo.local_m(world.origin, pos))
                 used, spot = world.next_spot(pos, graph, args.mode)
                 if spot is None:
-                    log("no reachable spot left around here, stopping")
+                    if graph.nearest(pos, max_m=500) is None:
+                        log("no roads known within 500 m: this place is probably outside the road data "
+                            "(data/rotterdam_roads.json, see README), stopping")
+                    else:
+                        log("no reachable spot left around here, stopping")
                     break
                 score, goal, heading, dist, crowd, plants = spot
                 log(f"[{used}] next spot towards {heading:.0f}°, {dist} m by road: "

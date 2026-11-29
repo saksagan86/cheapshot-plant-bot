@@ -50,7 +50,8 @@ reached through an SSH tunnel; nothing extra is opened on the network.
 
 ```sh
 pip install -r requirements.txt
-# road data, once (whole municipality of Rotterdam incl. private port/terminal roads, ~36 MB):
+# road data, once: Rotterdam region (51.75-52.10 N, 3.95-4.70 E: Voorne, Spijkenisse, Schiedam,
+# Vlaardingen, Capelle, Barendrecht...), private port/terminal roads included:
 curl --data-urlencode "data@data/rotterdam_roads.overpassql" https://overpass-api.de/api/interpreter -o data/rotterdam_roads.json
 python3 farm.py --dry-run   # reads the screen and plans the first walk, moves/touches nothing
 python3 farm.py             # or double-click run_farm.command (mode auto)
