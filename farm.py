@@ -4,7 +4,7 @@ every stop, Upgrade all where there is enough work until nothing upgrades any mo
 maxed to 🗿), then on to the next spot.
 
 Modes (how the next spot is picked):
-  auto     empty circles first; when none is near, the circle with the most work (default)
+  auto     most work, free places counting double: empty first, then low-level plants (default)
   empty    the emptiest circle nearby (most room for Build all)
   upgrade  the circle with the most low-level plants (🌵🌻🌹🌺🍄🌳🌲🎄) to push up to 🗿
 🗿 and everything above it (mountains, castles) is left alone.
@@ -104,11 +104,6 @@ class World:
 
     def next_spot(self, pos, graph, mode):
         """(mode used, (score, goal, heading, road metres, buildings, plants)) or (mode, None)."""
-        if mode == "auto":   # empty circles first; only when none is reachable, the most work
-            used, empty = self.next_spot(pos, graph, "empty")
-            if empty and empty[4] <= EMPTY_ENOUGH:
-                return "empty", empty
-            return self.next_spot(pos, graph, "most-work")
         pe, pn = geo.local_m(self.origin, pos)
         best = None
         for dist in STEP_DISTANCES:
@@ -130,7 +125,7 @@ class World:
                 crowd, plants = self.crowding(e, n), self.plants_in(e, n)
                 if mode == "empty":
                     score = crowd + road_m / WALK_COST_M
-                elif mode == "most-work":   # low-level plants to upgrade + free places to build
+                elif mode == "auto":   # free places count double: empty first, then low-level plants
                     score = -work(crowd, plants) + road_m / WALK_COST_M
                 else:
                     if plants < MIN_PLANTS:
@@ -178,8 +173,9 @@ async def walk_via_panel(start, points):
 
 
 def work(buildings, plants):
-    """What one stop can do in a circle: low-level plants to upgrade + free places to build."""
-    return plants + max(0.0, screen.CAPACITY - buildings)
+    """What one stop can do in a circle: free places to build (counted double, they come first)
+    + low-level plants to upgrade."""
+    return plants + 2 * max(0.0, screen.CAPACITY - buildings)
 
 
 def full_coverage(v):
@@ -370,7 +366,7 @@ async def main(args):
                     skip = here > EMPTY_ENOUGH
                 elif args.mode == "auto" and work(here, plants_here) < MIN_WORK:
                     used, best = world.next_spot(pos, graph, "auto")
-                    skip = bool(best and (used == "empty" or work(best[4], best[5]) >= MIN_WORK))
+                    skip = bool(best and work(best[4], best[5]) >= MIN_WORK)
                 if skip:
                     log(f"little to do here (work ~{work(here, plants_here):.0f}), moving on")
                 elif not args.dry_run:

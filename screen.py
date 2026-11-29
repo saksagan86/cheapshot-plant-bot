@@ -142,6 +142,9 @@ def coverage(img, v):
     small = cv2.resize(img, (SIZE[0] // 2, SIZE[1] // 2), interpolation=cv2.INTER_AREA)
     bg = cv2.medianBlur(small, 31)
     occ = (cv2.absdiff(small, bg).astype(np.int16).sum(2) > 70).astype(np.uint8)
+    hsv_s = cv2.cvtColor(small, cv2.COLOR_BGR2HSV)
+    water = ((hsv_s[..., 0] >= 95) & (hsv_s[..., 0] <= 125) & (hsv_s[..., 1] > 60)).astype(np.uint8)
+    occ |= cv2.morphologyEx(water, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))   # can't build on water
     occ = cv2.dilate(occ, np.ones((3, 3), np.uint8)).astype(np.float32)
     col = cv2.resize(_colourful(img), (SIZE[0] // 2, SIZE[1] // 2), interpolation=cv2.INTER_AREA)
     col = cv2.dilate((col > 0.3).astype(np.uint8), np.ones((3, 3), np.uint8)).astype(np.float32)
