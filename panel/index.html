@@ -13,7 +13,7 @@
     h1 { font-size: 19px; margin: 0; }
     .tag { background: #263b55; border-radius: 20px; padding: 6px 10px; font-size: 12px; color: #c5daf9; }
     main { display: grid; grid-template-columns: minmax(350px, 1fr) 320px; min-height: calc(100vh - 57px); }
-    #map { width: 100%; min-height: 640px; background: #c9dfcd; }
+    #map { width: 100%; min-height: 640px; background: #ece8e0; }
     aside { padding: 24px; border-left: 1px solid #263448; background: #121e2e; }
     .panel { border: 1px solid #344258; background: #19273a; border-radius: 14px; padding: 15px; margin-bottom: 18px; }
     h2 { font-size: 15px; margin: 0 0 13px; }
@@ -175,21 +175,45 @@
       const map = L.map('map', {
         zoomControl: true, boxZoom: false, scrollWheelZoom: false, zoomSnap: 0, zoomDelta: 1
       }).setView([lat, lon], 15);
-      let wheelDelta = 0, wheelPoint = null, wheelFrame = 0;
+      // Like Leaflet's own touch pinch: during the gesture the current tiles are only stretched
+      // (pinch: true keeps them, so the map never goes blank); sharp tiles load when it ends.
+      let wheelZoom = null, wheelPoint = null, wheelFrame = 0, wheelEnd = 0, wheelFill = 0;
       map.getContainer().addEventListener('wheel', e => {
         e.preventDefault();
         const px = e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 600 : 1;  // lines/pages to pixels
-        wheelDelta += e.deltaY * px * (e.ctrlKey ? 4 : 1);  // a trackpad pinch sends small deltas with ctrlKey
+        const delta = e.deltaY * px * (e.ctrlKey ? 4 : 1);  // a trackpad pinch sends small deltas with ctrlKey
+        if (wheelZoom === null) {
+          map._stop();
+          map._moveStart(true, false);
+          wheelZoom = map.getZoom();
+        }
+        wheelZoom = Math.max(map.getMinZoom(), Math.min(map.getMaxZoom(), wheelZoom - delta / 250));
         wheelPoint = map.mouseEventToContainerPoint(e);
         if (!wheelFrame) wheelFrame = requestAnimationFrame(() => {
           wheelFrame = 0;
-          const z = Math.max(map.getMinZoom(), Math.min(map.getMaxZoom(), map.getZoom() - wheelDelta / 250));
-          wheelDelta = 0;
-          map.setZoomAround(wheelPoint, z, { animate: false });
+          if (wheelZoom === null) return;
+          const scale = map.getZoomScale(wheelZoom, map.getZoom());
+          const half = map.getSize().divideBy(2);
+          const center = map.containerPointToLatLng(half.add(wheelPoint.subtract(half).multiplyBy(1 - 1 / scale)));
+          map._move(center, wheelZoom, { pinch: true, round: false });
+          const now = performance.now();
+          if (tiles && now - wheelFill > 120) {  // fill the edges while zooming out, keep old tiles meanwhile
+            wheelFill = now;
+            tiles._update();
+          }
         });
+        clearTimeout(wheelEnd);
+        wheelEnd = setTimeout(() => {
+          cancelAnimationFrame(wheelFrame); wheelFrame = 0;
+          if (wheelZoom !== null && Math.abs(wheelZoom - map.getZoom()) > 1e-6) {
+            map._move(map.getCenter(), wheelZoom, { pinch: true, round: false });
+          }
+          wheelZoom = null;
+          map._moveEnd(true);   // now load sharp tiles for the final zoom
+        }, 200);
       }, { passive: false });
-      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-        maxZoom: 19, attribution: '&copy; OpenStreetMap contributors'
+      var tiles = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        maxZoom: 19, attribution: '&copy; OpenStreetMap contributors', keepBuffer: 4
       }).addTo(map);
       const marker = L.circleMarker([lat, lon], {
         radius: 10, color: '#ffffff', weight: 3, fillColor: '#2764d6', fillOpacity: 1
