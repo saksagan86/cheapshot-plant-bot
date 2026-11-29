@@ -21,6 +21,8 @@ import plant_bot
 
 SSH_PORT, ZX_PORT = 2222, 16000  # local ports: SSH via usbmux, ZXTouch via an SSH tunnel
 GEOSHIM = "/var/jb/usr/local/bin/geoshim"
+KILLALL, UIOPEN = "/var/jb/usr/bin/killall", "/var/jb/usr/bin/uiopen"
+GAME_PROCESS, GAME_BUNDLE = "Cheapshot", "co.cheapshot.new"
 SSH = ["ssh", "-p", str(SSH_PORT), "-o", "BatchMode=yes", "-o", "ConnectTimeout=5",
        "-o", "ControlMaster=auto", "-o", "ControlPath=~/.ssh/cm-plantbot-%p", "-o", "ControlPersist=120",
        "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=2",  # drop a dead Wi-Fi link fast
@@ -83,6 +85,19 @@ class Device:
         if proc.returncode:
             raise RuntimeError(f"geoshim {args[0]} failed: {err.decode().strip()}")
         return out.decode()
+
+    async def _run(self, command):
+        """Run a shell command on the phone over SSH; returns its exit code."""
+        proc = await asyncio.create_subprocess_exec(*SSH, command, stdout=asyncio.subprocess.DEVNULL,
+                                                    stderr=asyncio.subprocess.DEVNULL)
+        return await asyncio.wait_for(proc.wait(), timeout=15)
+
+    async def game_running(self):
+        return await self._run(f"{KILLALL} -0 {GAME_PROCESS}") == 0
+
+    async def open_game(self):
+        """Bring Cheapshot to the front (starts it if it was closed)."""
+        await self._run(f"{UIOPEN} --bundleid {GAME_BUNDLE}")
 
     async def position(self):
         st = json.loads(await self._ssh("status", "--json"))

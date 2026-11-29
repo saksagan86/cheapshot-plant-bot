@@ -221,9 +221,10 @@ async def walk(dev, graph, start, goal, dry_run):
 
 
 async def screen_on_map(dev, wait_sec=120):
-    """A screenshot of the plain map; waits (touching nothing) while a menu or popup is open."""
+    """A screenshot of the plain map; waits (touching nothing) while a menu or popup is open.
+    If the game itself was closed (it can crash), it is opened again."""
     t0 = time.monotonic()
-    warned = False
+    warned, checked = False, 0.0
     while True:
         img = await dev.screenshot()
         if screen.on_map(img):
@@ -231,7 +232,16 @@ async def screen_on_map(dev, wait_sec=120):
         if not warned:
             log("not on the map (menu/popup/locked?) - waiting, touching nothing")
             warned = True
-        if time.monotonic() - t0 > wait_sec:
+        now = time.monotonic()
+        if now - t0 > 10 and now - checked > 30:
+            checked = now
+            if not await dev.game_running():
+                log("Cheapshot was closed - opening it again")
+                await dev.open_game()
+                await asyncio.sleep(15)
+                t0 = time.monotonic()
+                continue
+        if now - t0 > wait_sec:
             raise RuntimeError("the map did not come back for 2 minutes")
         await asyncio.sleep(3)
 
@@ -285,6 +295,12 @@ async def farm_here(dev):
             state["seen_at"] = time.monotonic()
             state["on_map"] = screen.on_map(img)
             if not state["on_map"]:
+                # the game closed or a menu is open: no bars can show, so this time doesn't
+                # count towards "done here"; wait for the map (re-opening the game if needed)
+                await screen_on_map(dev)
+                last_bar = time.monotonic()
+                state["seen_at"] = time.monotonic()
+                state["on_map"] = True
                 continue
             # black/yellow upgrade bars (also drawn fully zoomed out)
             bars = screen.bars(img)  # (the orange glow is a boost, not an upgrade)
