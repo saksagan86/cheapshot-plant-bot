@@ -355,15 +355,20 @@ async def ensure_zoom(dev):
     return await screen_on_map(dev)
 
 
+CAPTURE = False   # Capture all takes other players' faded buildings and they get a notification;
+                  # off unless --capture is given
+
+
 async def capture_and_build(dev):
-    """At every stop: Capture all (take over neglected, faded buildings of other players in the
-    circle), then Build all (plant every free place), so the whole circle is ours."""
-    await screen_on_map(dev)
-    await asyncio.to_thread(dev.gesture, "capture")
-    await asyncio.sleep(1.5)
+    """At every stop: Build all (plant every free place); with --capture first Capture all (take
+    over neglected, faded buildings of other players in the circle)."""
+    if CAPTURE:
+        await screen_on_map(dev)
+        await asyncio.to_thread(dev.gesture, "capture")
+        await asyncio.sleep(1.5)
     await screen_on_map(dev)
     await asyncio.to_thread(dev.gesture, "build")
-    log("Capture all + Build all")
+    log("Capture all + Build all" if CAPTURE else "Build all")
     await asyncio.sleep(2.0)
 
 
@@ -371,11 +376,14 @@ ON_THE_WAY_EVERY = (1.8, 3.2)   # seconds between presses while moving
 ON_THE_WAY_FREE = 4             # Build all only when the circle has at least this many free places
 
 
-def next_on_the_way(last, free, since_build, rng=random):
+def next_on_the_way(last, free, since_build, rng=random, capture=None):
     """What to press next while moving: Capture all and Upgrade all take turns (now and then
-    twice the same, like by hand); Build all slips in between when the circle has room."""
+    twice the same, like by hand); Build all slips in between when the circle has room.
+    Without capture (the default) it is Upgrade all, with Build all in between."""
     if free >= ON_THE_WAY_FREE and since_build > 6:
         return "build"
+    if not (CAPTURE if capture is None else capture):
+        return "upgrade"
     if rng.random() < 0.2:
         return last if last in ("capture", "upgrade") else "upgrade"
     return "upgrade" if last == "capture" else "capture"
@@ -694,6 +702,8 @@ if __name__ == "__main__":
                          "then farm there at cycling speed")
     ap.add_argument("--drive-after-min", type=float, default=10.0,
                     help="farm this many minutes before driving off (default 10)")
+    ap.add_argument("--capture", action="store_true",
+                    help="also press Capture all (takes other players' faded buildings; they are notified)")
     ap.add_argument("--stop-after-drive", action="store_true",
                     help="after the drive, stop there instead of farming (e.g. to visit home)")
     args = ap.parse_args()
@@ -701,6 +711,7 @@ if __name__ == "__main__":
         geo.WALK_KMH_RANGE = (args.speed_min, args.speed_max)
         geo.WALK_KMH = (args.speed_min + args.speed_max) / 2
     CONTROLLER = args.controller.rstrip("/") if args.controller else None
+    CAPTURE = args.capture
     try:
         asyncio.run(main(args))
     except KeyboardInterrupt:

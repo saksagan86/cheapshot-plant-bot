@@ -55,8 +55,22 @@ def _in_panel(x, y):
     return x0 <= x <= x1 and y0 <= y <= y1
 
 
+PROFILE_WHITE = (1690, 1745, 560, 800)   # y0, y1, x0, x1: plain white part of the bottom profile bar
+
+
+def dimmed(img):
+    """An iOS alert ("20% battery remaining"), Control Center or a game popup darkens the whole
+    screen. The 🔍 button still shows through it, but the profile bar at the bottom, pure white
+    (255) on the plain map, turns gray."""
+    y0, y1, x0, x1 = PROFILE_WHITE
+    return img[y0:y1, x0:x1].min() < 235
+
+
 def on_map(img):
-    """The 🔍 button on the right edge only shows on the plain map (no menu, shop or popup)."""
+    """The plain map: the 🔍 button on the right edge shows (no menu, shop or popup) and nothing
+    darkens the screen (system alerts)."""
+    if dimmed(img):
+        return False
     if _MAGNIFIER is None:
         return True
     r = cv2.matchTemplate(img[480:660, 700:828], _MAGNIFIER, cv2.TM_CCOEFF_NORMED)

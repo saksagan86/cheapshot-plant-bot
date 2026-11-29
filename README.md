@@ -18,8 +18,8 @@ The panel code comes from GeoShim's controller and stays under its license (AGPL
 ## `farm.py`: plant, upgrade, walk to the next empty spot, repeat
 
 1. Reads the map: finds the player, the build ring (~150 m) and every building on screen.
-2. At every stop it does **🤑 Capture all** (neglected, faded buildings of other players)
-   and **📍 Build all** (every free place). Where there is enough work it then does
+2. At every stop it does **📍 Build all** (every free place). **🤑 Capture all** (neglected,
+   faded buildings of other players, who get a notification) is off unless `--capture` is given. Where there is enough work it then does
    **Up!** (Upgrade all) every ~1.5 s, staying at least 60 s and until no yellow upgrade bar
    has shown up for 25 s, which means everything there is maxed (🗿).
 3. Picks the next spot 80-120 m away (scored by real road distance and how crowded it is),
@@ -40,7 +40,9 @@ The panel code comes from GeoShim's controller and stays under its license (AGPL
 🗿 and everything above it (mountains, castles) is gray and left alone; low-level plants are
 told apart by colour. More modes can be added in `World.next_spot`.
 
-It waits and touches nothing while a menu or popup is open. If the phone drops off (Wi-Fi,
+It waits and touches nothing while a menu or popup is open, also an iOS alert such as "20% battery
+remaining" (the screen darkens: the white profile bar at the bottom turns gray); that time never
+counts as "nothing left to upgrade here". If the phone drops off (Wi-Fi,
 cable) it keeps retrying every 5 s; GeoShim holds the player on its last point meanwhile.
 
 **Drive somewhere once by car** (`--drive-to LAT,LON`, panel: `driveTo`): farms here for
