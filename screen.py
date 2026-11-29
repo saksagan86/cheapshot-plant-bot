@@ -157,19 +157,27 @@ def coverage(img, v):
     occ = cv2.dilate(occ, np.ones((3, 3), np.uint8)).astype(np.float32)
     col = cv2.resize(_colourful(img), (SIZE[0] // 2, SIZE[1] // 2), interpolation=cv2.INTER_AREA)
     col = cv2.dilate((col > 0.3).astype(np.uint8), np.ones((3, 3), np.uint8)).astype(np.float32)
-    for m in (occ, col):
-        m[:MAP_TOP // 2] = 0
-        m[MAP_BOTTOM // 2:] = 0
-        x0, y0, x1, y1 = RIGHT_PANEL
-        m[y0 // 2:y1 // 2, x0 // 2:x1 // 2] = 0
-        px, py = v.player[0] // 2, v.player[1] // 2   # the player's own face
-        cv2.circle(m, (px, py), max(8, v.ring_px // 8), 0, -1)
+    # Hidden parts: the HUD, the button panel, the player's own face (~90 px wide at every zoom,
+    # so far out it covers a third of the small circle) and the blue "Upgrade all" label above
+    # it. They are left out and the share is taken over what is visible (what is under the face
+    # is assumed to look like the rest of the circle).
+    seen = np.ones_like(occ)
+    seen[:MAP_TOP // 2] = 0
+    seen[MAP_BOTTOM // 2:] = 0
+    x0, y0, x1, y1 = RIGHT_PANEL
+    seen[y0 // 2:y1 // 2, x0 // 2:x1 // 2] = 0
+    px, py = v.player[0] // 2, v.player[1] // 2
+    cv2.circle(seen, (px, py), max(8, v.ring_px // 8, 25), 0, -1)
+    seen[max(0, py - 62):max(0, py - 28), max(0, px - 52):px + 52] = 0
+    occ *= seen
+    col *= seen
     r = max(4, v.ring_px // 2)
     yy, xx = np.mgrid[-r:r + 1, -r:r + 1]
     disk = ((xx ** 2 + yy ** 2) <= r * r).astype(np.float32)
     disk /= disk.sum()
-    return (cv2.filter2D(occ, -1, disk, borderType=cv2.BORDER_CONSTANT),
-            cv2.filter2D(col, -1, disk, borderType=cv2.BORDER_CONSTANT))
+    share = np.maximum(cv2.filter2D(seen, -1, disk, borderType=cv2.BORDER_CONSTANT), 0.3)
+    return (cv2.filter2D(occ, -1, disk, borderType=cv2.BORDER_CONSTANT) / share,
+            cv2.filter2D(col, -1, disk, borderType=cv2.BORDER_CONSTANT) / share)
 
 
 def glow(img, v):
