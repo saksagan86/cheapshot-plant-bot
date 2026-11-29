@@ -67,7 +67,9 @@ def on_map(img):
 
 
 def find_player(img):
-    """Centre of the player's face: the big beige round blob nearest the middle of the screen."""
+    """Centre of the player's face: the big beige round blob nearest the middle of the screen.
+    The camera does not always keep the player in the middle (seen at x=173), so the whole map
+    width counts, except the right-hand button panel."""
     hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
     m = cv2.inRange(hsv, (12, 20, 150), (35, 110, 255))
     m[:MAP_TOP] = 0
@@ -76,7 +78,8 @@ def find_player(img):
     best = None
     for s, c in zip(st[1:], cen[1:]):
         _, _, w, h, a = s
-        if a > 2500 and 0.75 < w / h < 1.33 and 200 < c[0] < 630:
+        if (a > 2500 and 0.75 < w / h < 1.33 and a > 0.5 * w * h
+                and 40 < c[0] < SIZE[0] - 40 and not _in_panel(c[0], c[1])):
             d = (c[0] - SIZE[0] / 2) ** 2 + (c[1] - SIZE[1] / 2) ** 2
             if best is None or d < best[0]:
                 best = (d, (int(c[0]), int(c[1])))

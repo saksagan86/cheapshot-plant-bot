@@ -83,6 +83,15 @@ def drag(device, start, end, hold=0.12, duration=0.30, steps=10):  # ~1 s on the
             device.touch(UP, *last)
 
 
+def tap(device, point, hold=0.06):
+    """A short tap (lifted even after an error)."""
+    try:
+        device.touch(DOWN, *point)
+        time.sleep(hold)
+    finally:
+        device.touch(UP, *point)
+
+
 def pinch(device, center, start_gap, end_gap, duration=0.45, steps=12):
     """Two-finger pinch around center: fingers on a vertical line, gap start_gap -> end_gap px.
 

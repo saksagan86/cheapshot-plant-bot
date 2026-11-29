@@ -23,6 +23,7 @@ import plant_bot
 
 SSH_PORT, ZX_PORT = 2222, 16000  # local ports: SSH via usbmux, ZXTouch via an SSH tunnel
 GEOSHIM = "/var/jb/usr/local/bin/geoshim"
+PROFILE_BAR = (620, 1715)  # plain white part of the bottom profile bar (828x1792 screen)
 KILLALL = "/var/jb/usr/bin/killall"
 GAME_PROCESS = "Cheapshot"  # only checked; the bot never opens or closes the game
 SSH = ["ssh", "-p", str(SSH_PORT), "-o", "BatchMode=yes", "-o", "ConnectTimeout=5",
@@ -131,6 +132,11 @@ class Device:
         factor = max(0.5, min(2.0, factor))
         start = 220 if factor >= 1 else 500
         plant_bot.pinch(self.zx, (200, 1250), start, round(start * factor))
+
+    def recenter(self):
+        """Tap the white profile bar at the bottom (name, level): the game centres the camera on
+        the player again. The tap lands right of the level-up text, on plain white."""
+        plant_bot.tap(self.zx, PROFILE_BAR)
 
     def gesture(self, action):
         """Hold the chat bubble, slide to 📍 Build all or Up! (Upgrade all), let go."""

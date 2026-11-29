@@ -96,6 +96,21 @@ class World:
                 best, best_d = o, d
         return best
 
+    def mark_full(self, pos):
+        """After Build all at pos its circle is full: a circle centred near it shares that part,
+        so it can hold at most what lies outside (two-circle overlap)."""
+        pe, pn = geo.local_m(self.origin, pos)
+        r = RING_M
+        out = []
+        for o in self.samples:
+            d = math.hypot(o[0] - pe, o[1] - pn)
+            if d < 2 * r:
+                shared = (2 * r * r * math.acos(d / (2 * r)) - d / 2 * math.sqrt(4 * r * r - d * d)) / (math.pi * r * r)
+                full = screen.CAPACITY * shared + o[2] * (1 - shared)
+                o = (o[0], o[1], max(o[2], full), o[3])
+            out.append(o)
+        self.samples = out
+
     def crowding(self, e, n):
         """Estimated buildings in a small circle centred at (e, n); unseen counts as half full."""
         o = self._nearest(e, n)
@@ -294,6 +309,32 @@ async def screen_on_map(dev, wait_sec=120):
         await asyncio.sleep(3)
 
 
+CENTRE_TOL_PX = 60   # player further than this from screen.DEFAULT_PLAYER = camera not following
+
+
+async def map_view(dev, touch=True, tries=4):
+    """A map screenshot on which the player is centred and the scale is found. When the camera
+    is not on the player (the camera pin was off), it taps the profile bar at the bottom, which
+    centres it. Banners ("Smart Move!") come and go, so it retries; returns the last shot."""
+    told = False
+    for _ in range(tries):
+        img = await screen_on_map(dev)
+        v = screen.view(img)
+        cx, cy = screen.DEFAULT_PLAYER
+        if v.measured and abs(v.player[0] - cx) <= CENTRE_TOL_PX and abs(v.player[1] - cy) <= CENTRE_TOL_PX:
+            return img
+        if not touch:
+            return img
+        if not told:
+            where = f"at {v.player}" if v.measured else "not found"
+            log(f"player {where}, not in the middle - tapping the profile bar to centre the camera")
+            told = True
+        await asyncio.to_thread(dev.recenter)
+        await asyncio.sleep(2.5)
+    log("could not centre the camera on the player - reading the screen as it is")
+    return img
+
+
 async def ensure_zoom(dev):
     """Pinch until the small circle has a readable size: zoomed far out, buildings and the mods
     dropped by police merge together and spots are misjudged. Returns the last screenshot."""
@@ -398,9 +439,14 @@ async def main(args):
     try:
         while True:
             try:
-                img = await ensure_zoom(dev) if AUTO_ZOOM and not args.dry_run else await screen_on_map(dev)
+                img = (await ensure_zoom(dev) if AUTO_ZOOM and not args.dry_run
+                       else await map_view(dev, touch=not args.dry_run))
                 world.add_view(pos, img)
-                here, plants_here = here_counts(img)
+                if screen.view(img).measured:
+                    here, plants_here = here_counts(img)
+                else:  # player/scale not found on the screen: go by what was seen before
+                    e, n = geo.local_m(world.origin, pos)
+                    here, plants_here = round(world.crowding(e, n)), world.plants_in(e, n)
                 here = max(here, plants_here)
                 log(f"here: ~{here} buildings, ~{plants_here} low-level plants in the circle")
                 # Don't spend time where there is little to do: in "empty" mode skip a full spot,
@@ -423,8 +469,10 @@ async def main(args):
                         if idle >= 8:
                             log("8 spots in a row with nothing to build or upgrade: out of money? stopping")
                             break
-                    world.add_view(pos, await screen_on_map(dev))
+                    world.add_view(pos, await map_view(dev))
                 world.visited.append(geo.local_m(world.origin, pos))
+                if not args.dry_run:
+                    world.mark_full(pos)   # Build all just filled this circle, whatever the screen says
                 used, spot = world.next_spot(pos, graph, args.mode)
                 if spot is None:
                     if graph.nearest(pos, max_m=500) is None:
