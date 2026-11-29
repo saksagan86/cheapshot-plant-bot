@@ -632,6 +632,9 @@ async def main(args):
                     # once: drive to the place asked for, then farm there as usual
                     pos = await moving(dev, drive(dev, geo.CarGraph(CARS), pos, args.drive_to))
                     drive_at = None
+                    if args.stop_after_drive:
+                        log("arrived, stopping here as asked (the player stays on this spot)")
+                        break
                     world = World(pos)
                     await asyncio.sleep(CAMERA_SETTLE)
                     continue
@@ -691,6 +694,8 @@ if __name__ == "__main__":
                          "then farm there at cycling speed")
     ap.add_argument("--drive-after-min", type=float, default=10.0,
                     help="farm this many minutes before driving off (default 10)")
+    ap.add_argument("--stop-after-drive", action="store_true",
+                    help="after the drive, stop there instead of farming (e.g. to visit home)")
     args = ap.parse_args()
     if args.speed_min and args.speed_max and 1 <= args.speed_min <= args.speed_max <= 60:
         geo.WALK_KMH_RANGE = (args.speed_min, args.speed_max)

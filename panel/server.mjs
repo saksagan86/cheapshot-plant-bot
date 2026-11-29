@@ -229,7 +229,7 @@ function botLog(line) {
   if (bot.log.length > 200) bot.log.splice(0, bot.log.length - 200);
 }
 function botRunning() { return Boolean(bot.child); }
-function startBot(mode, speedRange, driveTo, driveAfterMin) {
+function startBot(mode, speedRange, driveTo, driveAfterMin, stopAfterDrive) {
   if (botRunning()) throw Error('A bot is already running; stop it first');
   if (!BOT_MODES[mode]) throw Error('Unknown bot mode');
   if (activeRoute()) throw Error('Cancel the active route first');
@@ -249,6 +249,7 @@ function startBot(mode, speedRange, driveTo, driveAfterMin) {
       numeric(driveAfterMin, 0, 180, 'minutes before driving');
       args.push('--drive-after-min', String(driveAfterMin));
     }
+    if (stopAfterDrive === true) args.push('--stop-after-drive');
   }
   const child = spawn(BOT_PYTHON, args, { cwd: FARM_DIR, shell: false, windowsHide: true });
   bot.child = child; bot.mode = mode; bot.startedAt = Date.now(); bot.log = [];
@@ -403,7 +404,7 @@ http.createServer(async (req, res) => {
     }
     if (req.method === 'POST' && path === '/api/bot/start') {
       const body = await jsonBody(req);
-      startBot(body.mode, body.speedRange, body.driveTo, body.driveAfterMin);
+      startBot(body.mode, body.speedRange, body.driveTo, body.driveAfterMin, body.stopAfterDrive);
       return respond(res, 200, { ok: true });
     }
     if (req.method === 'POST' && path === '/api/bot/stop') {
