@@ -42,6 +42,9 @@ UPGRADE_EVERY = (3.0, 6.0)  # random seconds between Upgrade all presses: a huma
 QUIET_SEC = 25           # no yellow bar seen for this long = everything here is maxed
 MIN_STAY_SEC = 60        # low-level upgrades finish in a second or two, between two (slow) screenshots
 SPOT_MAX_MIN = 30        # never stay longer than this at one spot
+FEW_BARS = 2             # at most this many plants still upgrading for FEW_WINDOW_SEC...
+FEW_WINDOW_SEC = 60      # ...after at least FEW_PEAK were going at once: leave the stragglers
+FEW_PEAK = 5
 CAMERA_SETTLE = 5.0      # the camera re-centres on the player a few seconds after it stops
 RING_PX_OK = (200, 300)  # zoom the map so the small circle is about this big (normal zoom: 309 px)
 RING_PX_TARGET = 250
@@ -381,6 +384,7 @@ async def farm_here(dev):
 
     presser = asyncio.create_task(press())
     busy, last_bar = 0, time.monotonic()
+    peak, recent = 0, []   # most bars seen at once; (time, bars) of the last FEW_WINDOW_SEC
     try:
         while time.monotonic() - last_bar < QUIET_SEC or time.monotonic() - t0 < MIN_STAY_SEC:
             if time.monotonic() - t0 > SPOT_MAX_MIN * 60:
@@ -399,11 +403,26 @@ async def farm_here(dev):
                 state["seen_at"] = time.monotonic()
                 state["on_map"] = True
                 continue
-            # black/yellow upgrade bars (also drawn fully zoomed out)
+            # black/yellow upgrade bars (also drawn fully zoomed out), only those in our own
+            # small circle: other players' circles on the screen don't count
             bars = screen.bars(img)  # (the orange glow is a boost, not an upgrade)
+            v = screen.view(img)
+            if v.measured:
+                bars = v.in_ring(bars)
+            now = time.monotonic()
             if bars:
                 busy += 1
-                last_bar = time.monotonic()
+                last_bar = now
+                peak = max(peak, len(bars))
+            recent.append((now, len(bars)))
+            recent = [(t, n) for t, n in recent if now - t <= FEW_WINDOW_SEC]
+            # Almost everything is maxed and only one or two plants are still going up: not
+            # worth half an hour for them, a fresh circle gives more.
+            if (bars and peak >= FEW_PEAK and now - t0 > MIN_STAY_SEC
+                    and recent[0][0] <= now - FEW_WINDOW_SEC + 5
+                    and max(n for _, n in recent) <= FEW_BARS):
+                log(f"only {max(n for _, n in recent)} plant(s) still upgrading here (was {peak}), moving on")
+                break
     finally:
         state["done"] = True
         await presser
