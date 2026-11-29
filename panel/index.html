@@ -127,13 +127,14 @@
               <option value="200">Express — 200 km/h</option>
               <option value="">Custom</option>
             </select>
-            <label for="speed">Set speed: <strong id="speedValue">5</strong> km/h</label>
+            <label for="speed">Manual speed (WASD and routes): <strong id="speedValue">5</strong> km/h</label>
             <input type="range" id="speed" min="1" max="300" step="1" value="5">
             <div class="speedbox sunken"><span id="liveNote2">standing</span><b><span id="liveSpeed2">0.0</span> km/h</b></div>
             <div class="keys" aria-label="WASD keyboard directions">
               <span></span><kbd id="keyw">W</kbd><span></span>
               <kbd id="keya">A</kbd><kbd id="keys">S</kbd><kbd id="keyd">D</kbd>
             </div>
+            <p class="small" id="botSpeedNote" hidden></p>
             <p class="small">Hold W/A/S/D to move. About one GPS update per second reaches the phone.</p>
           </fieldset>
         </div>
@@ -769,6 +770,10 @@
             : 'No bot running.';
           byId('botState').classList.toggle('on', b.running);
           byId('botBar').textContent = b.running ? 'Bot: running' : 'Bot: off';
+          const note = byId('botSpeedNote');
+          note.hidden = !(b.running && Array.isArray(b.speedRange));
+          if (!note.hidden) note.textContent = 'The bot is moving now, at ' + b.speedRange.join('–') +
+            ' km/h (set in the Bot tab). The speed above is only for your own WASD and routes.';
           if (b.running && Array.isArray(b.speedRange)) byId('botSpeed').value = b.speedRange.join('-');
           if (b.running) {
             byId('botMode').value = b.mode;
@@ -811,6 +816,7 @@
 
       refreshSavedRoutes();
       restoreDraft();
+      updateSpeed();   // preset and slider show the same speed from the start
       position(); controls(); requestAnimationFrame(animate);
       void syncPosition();
       setInterval(() => { void pollBot(); }, 2000);
