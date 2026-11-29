@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Plant farm loop: pick a spot nearby, walk there on real roads, Build all once,
-Upgrade all until nothing upgrades any more (buildings maxed to 🗿), then on to the next spot.
+"""Plant farm loop: pick a spot nearby, walk there on real roads, Capture all + Build all at
+every stop, Upgrade all where there is enough work until nothing upgrades any more (buildings
+maxed to 🗿), then on to the next spot.
 
 Modes (how the next spot is picked):
   auto     the circle with the most work: low-level plants to upgrade + free places (default)
@@ -261,16 +262,24 @@ async def ensure_zoom(dev):
     return await screen_on_map(dev)
 
 
+async def capture_and_build(dev):
+    """At every stop: Capture all (take over neglected, faded buildings of other players in the
+    circle), then Build all (plant every free place), so the whole circle is ours."""
+    await screen_on_map(dev)
+    await asyncio.to_thread(dev.gesture, "capture")
+    await asyncio.sleep(1.5)
+    await screen_on_map(dev)
+    await asyncio.to_thread(dev.gesture, "build")
+    log("Capture all + Build all")
+    await asyncio.sleep(2.0)
+
+
 async def farm_here(dev):
-    """Build all once, then Upgrade all until no yellow bar shows up any more.
+    """Upgrade all until no yellow bar shows up any more (Capture/Build all were done on arrival).
 
     Pressing and looking run side by side: a screenshot takes 3-4 s over Wi-Fi, so waiting for
     one after every press would slow the pressing down to one every ~6 s.
     """
-    await screen_on_map(dev)
-    await asyncio.to_thread(dev.gesture, "build")
-    log("Build all")
-    await asyncio.sleep(2.0)
     t0 = time.monotonic()
     state = {"presses": 0, "on_map": True, "seen_at": time.monotonic(), "done": False}
 
@@ -349,6 +358,8 @@ async def main(args):
                 log(f"here: ~{here} buildings, ~{plants_here} low-level plants in the circle")
                 # Don't spend time where there is little to do: in "empty" mode skip a full spot,
                 # in "auto" skip a spot with little work when a circle with enough work is near.
+                if not args.dry_run:
+                    await capture_and_build(dev)   # at every stop, even when moving on right away
                 skip = False
                 if args.mode == "empty":
                     skip = here > EMPTY_ENOUGH

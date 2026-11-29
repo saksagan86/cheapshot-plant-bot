@@ -18,7 +18,8 @@ The panel code comes from GeoShim's controller and stays under its license (AGPL
 ## `farm.py`: plant, upgrade, walk to the next empty spot, repeat
 
 1. Reads the map: finds the player, the build ring (~150 m) and every building on screen.
-2. If the ring is empty enough (at most 4 buildings), it does **📍 Build all** once, then
+2. At every stop it does **🤑 Capture all** (neglected, faded buildings of other players)
+   and **📍 Build all** (every free place). Where there is enough work it then does
    **Up!** (Upgrade all) every ~1.5 s, staying at least 60 s and until no yellow upgrade bar
    has shown up for 25 s, which means everything there is maxed (🗿).
 3. Picks the next spot 80-120 m away (scored by real road distance and how crowded it is),

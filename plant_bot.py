@@ -7,7 +7,7 @@ import time
 
 REF_SIZE = (828, 1792)
 BUBBLE = (774, 905)
-BUTTONS = {"build": (490, 1070), "upgrade": (586, 1070)}
+BUTTONS = {"build": (490, 1070), "upgrade": (586, 1070), "capture": (681, 1070)}  # 📍, Up!, 🤑
 DOWN, MOVE, UP = 1, 2, 0
 
 
