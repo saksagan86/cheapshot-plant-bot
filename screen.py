@@ -211,6 +211,31 @@ def objects(img, v):
     return merged
 
 
+def _bar_shape(yellow, black, part):
+    """A real progress bar: every column is (nearly) all yellow or all black, the yellow part
+    runs from the left end and the black part fills the rest, with the same height throughout.
+    Piles of dropped mods can have yellow next to black, but never in that shape."""
+    h, w = part.shape
+    cols = []
+    for c in range(w):
+        col = part[:, c]
+        n = col.sum()
+        if n < 0.6 * h:           # ragged column: not a solid bar
+            cols.append("x")
+            continue
+        fy, fk = (yellow[:, c] & col).sum() / n, (black[:, c] & col).sum() / n
+        cols.append("y" if fy > 0.7 else "k" if fk > 0.7 else "x")
+    edge = 2                       # rounded ends are anti-aliased
+    inner = cols[edge:w - edge] if w > 2 * edge + 4 else cols
+    if not inner or inner.count("x") > max(1, len(inner) // 10):
+        return False
+    seq = "".join(c for c in inner if c != "x")
+    n_y, n_k = seq.count("y"), seq.count("k")
+    if n_y == 0:                   # no filling at all: could be anything black
+        return False
+    return seq == "y" * n_y + "k" * n_k   # yellow first (from the left), then black: one change
+
+
 def bars(img):
     """Upgrade progress bars: thin horizontal bars, pure black with a yellow filling (also drawn
     fully zoomed out, where the yellow part can be very short or not there yet)."""
@@ -229,10 +254,7 @@ def bars(img):
         x, y, w, hh, a = st[i]
         if not (5 <= hh <= 16 and w >= 2.5 * hh and a >= 0.6 * w * hh and w <= 140):
             continue
-        part = lab[y:y + hh, x:x + w] == i
-        fy = yellow[y:y + hh, x:x + w][part].mean()
-        fk = black[y:y + hh, x:x + w][part].mean()
-        if (fy > 0.05 and fk > 0.05) or fy > 0.9:  # an all-black bar alone is too easy to fake
+        if _bar_shape(yellow[y:y + hh, x:x + w], black[y:y + hh, x:x + w], lab[y:y + hh, x:x + w] == i):
             out.append((int(cen[i][0]), int(cen[i][1])))
     return out
 
