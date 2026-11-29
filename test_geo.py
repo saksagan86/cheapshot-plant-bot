@@ -30,5 +30,19 @@ class WalkerTests(unittest.TestCase):
         self.assertAlmostEqual(w.step(1.0), 90.0, delta=0.5)       # east
 
 
+class CruiseTests(unittest.TestCase):
+    def test_speed_stays_in_range_and_changes_smoothly(self):
+        import random
+        c = geo.Cruise(17, 23, rng=random.Random(1))
+        prev, changes = c.kmh, 0
+        for _ in range(600):           # 10 minutes in 1 s steps
+            v = c.step(1.0)
+            self.assertTrue(17 <= v <= 23)
+            self.assertLessEqual(abs(v - prev), 0.5 + 1e-9)
+            changes += abs(v - prev) > 1e-6
+            prev = v
+        self.assertLess(changes, 300)  # mostly holding a speed, not constantly changing
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -300,6 +300,15 @@ async function routeTick() {
     const dt = Math.max(0, Math.min((now - r.lastAt) / 1000, 2));
     r.lastAt = now;
     const before = { lat: r.lat, lon: r.lon, index: r.index };
+    if (r.cruise) {   // cycling-like: hold a speed 20-60 s, then ease to another in the range
+      const c = r.cruise;
+      c.hold -= dt;
+      if (c.hold <= 0) {
+        c.target = c.lo + Math.random() * (c.hi - c.lo);
+        c.hold = 20 + Math.random() * 40;
+      }
+      r.speedKmh += Math.max(-0.5 * dt, Math.min(0.5 * dt, c.target - r.speedKmh));
+    }
     const course = stepPosition(r, (r.speedKmh / 3.6) * dt);
     // State may have changed while waiting for the previous SSH operation.
     if (r.state !== 'running') return;
@@ -400,12 +409,20 @@ http.createServer(async (req, res) => {
       if (typeof body.stopOnFinish !== 'boolean') throw Error('Invalid stopOnFinish');
       const points = body.points.map(p => coord(p.lat, p.lon));
       numeric(body.speedKmh, 1, MAX_SPEED_KMH, 'route speed');
+      let cruise = null;
+      if (Array.isArray(body.speedRange)) {
+        const [lo, hi] = body.speedRange;
+        numeric(lo, 1, MAX_SPEED_KMH, 'speed range'); numeric(hi, lo, MAX_SPEED_KMH, 'speed range');
+        cruise = { lo, hi, target: 0, hold: 0 };
+        body.speedKmh = lo + Math.random() * (hi - lo);
+        cruise.target = body.speedKmh; cruise.hold = 20 + Math.random() * 40;
+      }
       const start = coord(body.lat, body.lon);
       route = {
         state: 'running', lat: start.lat, lon: start.lon, index: 0,
         points, speedKmh: body.speedKmh, stopOnFinish: body.stopOnFinish,
         spoofEnabled: true, message: fromBot ? 'Bot walking to its next spot...' : 'Following pins...',
-        lastAt: Date.now(), source: fromBot ? 'bot' : 'user'
+        lastAt: Date.now(), source: fromBot ? 'bot' : 'user', cruise
       };
       return respond(res, 200, { ok: true, route: routeSnapshot() });
     }

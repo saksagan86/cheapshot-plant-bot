@@ -4,13 +4,15 @@ Movement copies GeoShim's controller (controller/server.mjs, routeTick): one fix
 each step = speed x elapsed time along the route, sent with speed and heading; never a jump.
 """
 import heapq
+import random
 import json
 import math
 import os
 import pickle
 
 EARTH_M = 6371008.8
-WALK_KMH = 9.0
+WALK_KMH = 20.0                 # typical speed (for estimates)
+WALK_KMH_RANGE = (17.0, 23.0)   # like cycling: hold a speed for a while, then ease to another
 TICK_SEC = 0.9
 
 
@@ -156,3 +158,24 @@ class RoadGraph:
 
 def path_length(points):
     return sum(distance_m(a, b) for a, b in zip(points, points[1:]))
+
+
+class Cruise:
+    """Cycling-like speed: keep one speed for 20-60 s, then ease (<= 0.5 km/h per second) to a
+    new random speed in the range and keep that one."""
+
+    def __init__(self, lo=WALK_KMH_RANGE[0], hi=WALK_KMH_RANGE[1], rng=random):
+        self.lo, self.hi, self.rng = lo, hi, rng
+        self.kmh = rng.uniform(lo, hi)
+        self.target = self.kmh
+        self.hold = rng.uniform(20, 60)
+
+    def step(self, dt):
+        """Advance dt seconds; returns the speed in km/h."""
+        self.hold -= dt
+        if self.hold <= 0:
+            self.target = self.rng.uniform(self.lo, self.hi)
+            self.hold = self.rng.uniform(20, 60)
+        delta = self.target - self.kmh
+        self.kmh += max(-0.5 * dt, min(0.5 * dt, delta))
+        return self.kmh

@@ -154,7 +154,7 @@ async def walk_via_panel(start, points):
     """Hand the road route to the web panel, which steps GeoShim (and shows it on its map)."""
     await asyncio.to_thread(_panel, "/api/route/start", {
         "lat": start[0], "lon": start[1], "points": [{"lat": a, "lon": b} for a, b in points],
-        "speedKmh": geo.WALK_KMH, "stopOnFinish": False})
+        "speedKmh": geo.WALK_KMH, "speedRange": list(geo.WALK_KMH_RANGE), "stopOnFinish": False})
     try:
         while True:
             await asyncio.sleep(1.0)
@@ -199,19 +199,21 @@ async def walk(dev, graph, start, goal, dry_run):
         log("no road route found")
         return start
     length = geo.path_length(points)
-    log(f"walking {length:.0f} m on roads (~{length / (geo.WALK_KMH / 3.6) / 60:.1f} min at {geo.WALK_KMH:.0f} km/h)")
+    lo, hi = geo.WALK_KMH_RANGE
+    log(f"walking {length:.0f} m on roads (~{length / (geo.WALK_KMH / 3.6) / 60:.1f} min at {lo:.0f}-{hi:.0f} km/h)")
     if dry_run:
         return start
     if CONTROLLER:
         return await walk_via_panel(start, points)
     w = geo.Walker(start, points)
-    speed = geo.WALK_KMH / 3.6
+    cruise = geo.Cruise()
     last = time.monotonic()
     while not w.done:
         await asyncio.sleep(geo.TICK_SEC)
         now = time.monotonic()
         dt = max(0.0, min(now - last, 2.0))
         last = now
+        speed = cruise.step(dt) / 3.6
         course = w.step(speed * dt)
         await dev.move(w.pos, speed, course if course >= 0 else -1)
     await dev.move(w.pos, 0, -1)  # arrived: stand still
