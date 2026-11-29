@@ -367,6 +367,46 @@ async def capture_and_build(dev):
     await asyncio.sleep(2.0)
 
 
+ON_THE_WAY = ("capture", "build", "upgrade", "upgrade")   # pressed in turn while moving
+
+
+async def on_the_way(dev, stats):
+    """While walking or driving: Capture all (other players' faded plants), Build all (empty
+    places), Upgrade all, Upgrade all, ... one every 3-6 s, only on the plain map."""
+    i, warned = 0, False
+    while True:
+        await asyncio.sleep(random.uniform(*UPGRADE_EVERY))
+        try:
+            img = await dev.screenshot()
+            if not screen.on_map(img):
+                continue   # never press over a menu or popup
+            await asyncio.to_thread(dev.gesture, ON_THE_WAY[i % len(ON_THE_WAY)])
+            i += 1
+            stats["presses"] = i
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:   # a lost screenshot/touch: the walk itself notices a real outage
+            if not warned:
+                log(f"pressing on the way failed once ({type(e).__name__}), carrying on")
+                warned = True
+
+
+async def moving(dev, coro):
+    """Run a walk/drive while pressing Capture/Build/Upgrade all on the way."""
+    stats = {"presses": 0}
+    presser = asyncio.create_task(on_the_way(dev, stats))
+    try:
+        return await coro
+    finally:
+        presser.cancel()
+        try:
+            await presser
+        except (asyncio.CancelledError, Exception):
+            pass
+        if stats["presses"]:
+            log(f"pressed Capture/Build/Upgrade all {stats['presses']} times on the way")
+
+
 async def drive(dev, cars, start, dest):
     """Drive by car from start to (near) dest: the fastest roads, motorways included, at a
     driver's speeds (geo.Drive). Steps GeoShim directly, one fix about every 0.9 s; never a jump.
@@ -549,7 +589,7 @@ async def main(args):
                     world.mark_full(pos)   # Build all just filled this circle, whatever the screen says
                 if drive_at and time.monotonic() >= drive_at and not args.dry_run:
                     # once: drive to the place asked for, then farm there as usual
-                    pos = await drive(dev, geo.CarGraph(CARS), pos, args.drive_to)
+                    pos = await moving(dev, drive(dev, geo.CarGraph(CARS), pos, args.drive_to))
                     drive_at = None
                     world = World(pos)
                     await asyncio.sleep(CAMERA_SETTLE)
@@ -565,7 +605,8 @@ async def main(args):
                 score, goal, heading, dist, crowd, plants = spot
                 log(f"[{used}] next spot towards {heading:.0f}°, {dist} m by road: "
                     f"~{crowd:.0f} buildings, ~{plants} low-level plants, work ~{work(crowd, plants):.0f}")
-                pos = await walk(dev, graph, pos, goal, args.dry_run, world)
+                walking = walk(dev, graph, pos, goal, args.dry_run, world)
+                pos = await (walking if args.dry_run else moving(dev, walking))
                 if args.dry_run:
                     break
                 await asyncio.sleep(CAMERA_SETTLE)
