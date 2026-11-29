@@ -66,6 +66,24 @@ def dimmed(img):
     return img[y0:y1, x0:x1].min() < 235
 
 
+def _blue(img, y0, y1, x0, x1):
+    """Share of iOS-blue pixels (the game's pill labels, the keyboard's send key) in a box."""
+    hsv = cv2.cvtColor(img[y0:y1, x0:x1], cv2.COLOR_BGR2HSV)
+    return float(cv2.inRange(hsv, (100, 150, 200), (118, 255, 255)).mean()) / 255
+
+
+def chat_open(img):
+    """The chat text field ("Say something") with the keyboard: a long press on the chat bubble
+    opens it (a touch delayed over Wi-Fi). Seen: the blue send key bottom right of the keyboard,
+    the blue text pill above the keyboard, the dark keyboard between them."""
+    if not dimmed(img):
+        return False
+    send_key = _blue(img, 1550, 1620, 650, 800) > 0.6
+    pill = _blue(img, 900, 1150, 300, 530) > 0.12
+    keyboard = float(img[1120:1180, 0:828].mean()) < 40
+    return send_key and pill and keyboard
+
+
 def on_map(img):
     """The plain map: the 🔍 button on the right edge shows (no menu, shop or popup) and nothing
     darkens the screen (system alerts)."""

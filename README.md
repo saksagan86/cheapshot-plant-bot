@@ -42,7 +42,8 @@ told apart by colour. More modes can be added in `World.next_spot`.
 
 It waits and touches nothing while a menu or popup is open, also an iOS alert such as "20% battery
 remaining" (the screen darkens: the white profile bar at the bottom turns gray); that time never
-counts as "nothing left to upgrade here". If the phone drops off (Wi-Fi,
+counts as "nothing left to upgrade here". If a press on the chat bubble gets delayed over Wi-Fi and opens
+the chat field (keyboard up), it taps the map in the upper half once to close it (at most 3 tries). If the phone drops off (Wi-Fi,
 cable) it keeps retrying every 5 s; GeoShim holds the player on its last point meanwhile.
 
 **Drive somewhere once by car** (`--drive-to LAT,LON`, panel: `driveTo`): farms here for

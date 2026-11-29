@@ -288,11 +288,22 @@ async def screen_on_map(dev, wait_sec=120):
     """A screenshot of the plain map; waits (touching nothing) while a menu or popup is open.
     If the game is closed it waits for the user to open it: the bot never starts the game."""
     t0 = time.monotonic()
-    warned, checked, closed = False, 0.0, False
+    warned, checked, closed, chat_taps = False, 0.0, False, 0
     while True:
         img = await dev.screenshot()
         if screen.on_map(img):
             return img
+        if screen.chat_open(img):
+            # a press on the bubble got delayed (Wi-Fi) and became a long press: close the chat
+            if chat_taps < 3:
+                chat_taps += 1
+                log("the chat field opened (bubble held too long) - tapping the map to close it")
+                await asyncio.to_thread(dev.close_chat)
+                await asyncio.sleep(2.0)
+                continue
+            if chat_taps == 3:
+                chat_taps += 1
+                log("the chat field does not close - waiting, touching nothing")
         if not warned:
             log("not on the map (menu/popup/locked?) - waiting, touching nothing")
             warned = True

@@ -23,6 +23,7 @@ import plant_bot
 
 SSH_PORT, ZX_PORT = 2222, 16000  # local ports: SSH via usbmux, ZXTouch via an SSH tunnel
 GEOSHIM = "/var/jb/usr/local/bin/geoshim"
+CHAT_CLOSE_TAP = (414, 600)  # middle of the upper half: plain map above the chat field
 PROFILE_BAR = (620, 1715)  # plain white part of the bottom profile bar (828x1792 screen)
 KILLALL = "/var/jb/usr/bin/killall"
 GAME_PROCESS = "Cheapshot"  # only checked; the bot never opens or closes the game
@@ -137,6 +138,11 @@ class Device:
         """Tap the white profile bar at the bottom (name, level): the game centres the camera on
         the player again. The tap lands right of the level-up text, on plain white."""
         plant_bot.tap(self.zx, PROFILE_BAR)
+
+    def close_chat(self):
+        """Tap the map in the upper half, which closes the chat field and its keyboard. Only
+        called while screen.chat_open() sees it."""
+        plant_bot.tap(self.zx, CHAT_CLOSE_TAP)
 
     def gesture(self, action):
         """Hold the chat bubble, slide to 📍 Build all or Up! (Upgrade all), let go."""
