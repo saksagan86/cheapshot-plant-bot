@@ -170,7 +170,11 @@
         startBtn.disabled = true;
         return;
       }
-      const map = L.map('map', { zoomControl: true, boxZoom: false }).setView([lat, lon], 15);
+      // Smooth trackpad zoom: fractional zoom levels and many pixels of scrolling per level.
+      const map = L.map('map', {
+        zoomControl: true, boxZoom: false,
+        zoomSnap: 0.1, zoomDelta: 0.5, wheelPxPerZoomLevel: 160, wheelDebounceTime: 10
+      }).setView([lat, lon], 15);
       L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
         maxZoom: 19, attribution: '&copy; OpenStreetMap contributors'
       }).addTo(map);
@@ -697,15 +701,16 @@
         try { await api('/api/bot/stop', {}); } catch (e) { status.textContent = 'Bot stop failed: ' + e.message; }
         await pollBot();
       };
-      // Where the phone really is. If GeoShim is already on, adopt that point so Start/WASD
-      // continue from it instead of jumping to an old browser draft.
+      // Where the phone really is. If GeoShim is already on, show that point, so pressing Start
+      // without picking another point carries on from there instead of an old browser draft.
+      // Clicking the map still picks a different starting point, as before.
       async function syncPosition() {
         try {
           const st = (await api('/api/status')).status;
-          if (st.enabled && st.has_coordinate) {
-            lat = st.latitude; lon = st.longitude; running = true; heading = -1;
+          if (st.enabled && st.has_coordinate && !running) {
+            lat = st.latitude; lon = st.longitude; heading = -1;
             position(); map.setView([lat, lon], map.getZoom()); controls();
-            status.textContent = 'GeoShim is on: continuing from the phone\'s current position.';
+            status.textContent = 'Showing the phone\'s current GeoShim position. Click the map to pick another start point.';
           }
         } catch { /* phone unreachable for now */ }
       }
