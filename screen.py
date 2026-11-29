@@ -18,6 +18,8 @@ MAP_TOP, MAP_BOTTOM = 135, 1640  # below the HUD, above the bottom profile sheet
 # right-edge buttons (🔍, gift, trophy, chat bubble): ignored when reading the map
 RIGHT_PANEL = (725, 520, 828, 960)
 DEFAULT_PLAYER, DEFAULT_RING_PX = (413, 905), 309
+GRID_M = 114 / 2.05            # plants stand on a grid ~55.6 m apart (114 px at normal zoom)
+CAPACITY = 17                  # places for buildings inside the small circle
 
 _MAGNIFIER = cv2.imread(os.path.join(HERE, "images", "magnifier.png"))
 
@@ -100,7 +102,78 @@ def view(img):
     r = find_ring(img, p) if p else None
     if p and r:
         return View(p, r, True)
+    if p:  # zoomed fully out the circle isn't drawn: take the scale from the plant grid
+        g = grid_px(img)
+        if g:
+            return View(p, int(round(g / GRID_M * RING_M)), True)
     return View(p or DEFAULT_PLAYER, DEFAULT_RING_PX, False)
+
+
+def _colourful(img):
+    hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
+    h, s, v = hsv[..., 0], hsv[..., 1], hsv[..., 2]
+    m = ((s > 100) & (v > 45) & ~((h >= 8) & (h <= 22)) & ~((h >= 90) & (h <= 130))).astype(np.float32)
+    m[:MAP_TOP] = 0
+    m[MAP_BOTTOM:] = 0
+    x0, y0, x1, y1 = RIGHT_PANEL
+    m[y0:y1, x0:x1] = 0
+    return m
+
+
+def grid_px(img):
+    """Horizontal spacing of the plant grid in px (autocorrelation of the plant colours), or None."""
+    m = _colourful(img)
+    if m.mean() < 0.02:
+        return None
+    f = np.fft.rfft2(m - m.mean())
+    ac = np.fft.fftshift(np.fft.irfft2(f * np.conj(f), s=m.shape))
+    cy, cx = np.array(ac.shape) // 2
+    row = ac[cy - 3:cy + 4, cx + 15:cx + 150].max(axis=0)
+    i = int(np.argmax(row))
+    if row[i] < 0.25 * ac[cy, cx]:
+        return None
+    return 15 + i
+
+
+def coverage(img, v):
+    """(buildings, plants) maps: for every point (half resolution), the share of a circle-sized
+    disk around it that is covered by anything / by colourful low-level plants. Works at any
+    zoom; fully zoomed out (mods and badges hidden) it is cleanest."""
+    small = cv2.resize(img, (SIZE[0] // 2, SIZE[1] // 2), interpolation=cv2.INTER_AREA)
+    bg = cv2.medianBlur(small, 31)
+    occ = (cv2.absdiff(small, bg).astype(np.int16).sum(2) > 70).astype(np.uint8)
+    occ = cv2.dilate(occ, np.ones((3, 3), np.uint8)).astype(np.float32)
+    col = cv2.resize(_colourful(img), (SIZE[0] // 2, SIZE[1] // 2), interpolation=cv2.INTER_AREA)
+    col = cv2.dilate((col > 0.3).astype(np.uint8), np.ones((3, 3), np.uint8)).astype(np.float32)
+    for m in (occ, col):
+        m[:MAP_TOP // 2] = 0
+        m[MAP_BOTTOM // 2:] = 0
+        x0, y0, x1, y1 = RIGHT_PANEL
+        m[y0 // 2:y1 // 2, x0 // 2:x1 // 2] = 0
+        px, py = v.player[0] // 2, v.player[1] // 2   # the player's own face
+        cv2.circle(m, (px, py), max(8, v.ring_px // 8), 0, -1)
+    r = max(4, v.ring_px // 2)
+    yy, xx = np.mgrid[-r:r + 1, -r:r + 1]
+    disk = ((xx ** 2 + yy ** 2) <= r * r).astype(np.float32)
+    disk /= disk.sum()
+    return (cv2.filter2D(occ, -1, disk, borderType=cv2.BORDER_CONSTANT),
+            cv2.filter2D(col, -1, disk, borderType=cv2.BORDER_CONSTANT))
+
+
+def glow(img, v):
+    """Orange upgrade glow (px) around the player: shows while buildings upgrade, at any zoom
+    (the yellow bars are not drawn when the map is fully zoomed out)."""
+    hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
+    h, s, val = hsv[..., 0], hsv[..., 1], hsv[..., 2]
+    g = ((h >= 10) & (h <= 24) & (s >= 120) & (val >= 90) & (val <= 235)).astype(np.uint8)
+    g[:MAP_TOP] = 0
+    g[MAP_BOTTOM:] = 0
+    x0, y0, x1, y1 = RIGHT_PANEL
+    g[y0:y1, x0:x1] = 0
+    g = cv2.morphologyEx(g, cv2.MORPH_OPEN, np.ones((7, 7), np.uint8))
+    near = np.zeros_like(g)
+    cv2.circle(near, v.player, int(v.ring_px * 2.5), 1, -1)
+    return int((g & near).sum())
 
 
 def objects(img, v):

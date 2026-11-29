@@ -28,10 +28,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROADS = os.path.join(HERE, "data", "rotterdam_roads.json")
 
 RING_M = screen.RING_M   # ~150 m: Build all and Upgrade all work on everything inside this ring
-STEP_DISTANCES = (60, 90, 120, 160, 200)  # where the next ring centre is looked for (m, straight line)
+STEP_DISTANCES = (60, 90, 120, 160, 200, 300, 450, 650)  # next circle centre (m, straight line); fully zoomed out the screen shows ~1.5 km
 VISITED_M = 60           # never pick a spot this close to one already tried
 WALK_COST_M = 150        # 150 m more walking is worth one more free place in the ring
-UNKNOWN_CROWDING = 12.0  # a ring mostly off-screen so far counts as about half full
+UNKNOWN_CROWDING = 9.0   # a circle not seen yet counts as about half full
+GLOW_BUSY = 2500         # px of orange upgrade glow near the player = still upgrading
 EMPTY_ENOUGH = 5         # auto mode: the small circle holds ~15-18; at most this many = empty
 MIN_PLANTS = 3           # upgrade mode: only walk to rings with at least this many low-level plants
 UPGRADE_EVERY = 1.5      # seconds between Upgrade all presses (the gesture itself takes ~0.6 s)
@@ -57,49 +58,48 @@ class World:
 
     def __init__(self, origin):
         self.origin = origin
-        self.objects = []    # (east, north) of buildings
-        self.plants = []     # (east, north) of low-level plants (🌵..🎄)
-        self.seen = []       # (e0, n0, e1, n1) boxes of map that were on screen
+        # (east, north, buildings, plants): estimated buildings / low-level plants in a small
+        # circle centred there, sampled every ~half circle over all the map seen so far
+        self.samples = []
         self.visited = []    # (east, north) of spots done or rejected
 
     def add_view(self, pos, img):
         v = screen.view(img)
         if not v.measured:
-            return  # player/ring not found: don't record a view with a guessed scale
+            return  # player/scale not found: don't record a view with a guessed scale
         pe, pn = geo.local_m(self.origin, pos)
         e0, n0, e1, n1 = v.visible_box_m()
         box = (pe + e0, pn + n0, pe + e1, pn + n1)
-        def inside(o):
-            return box[0] <= o[0] <= box[2] and box[1] <= o[1] <= box[3]
-        self.objects = [o for o in self.objects if not inside(o)]
-        self.plants = [o for o in self.plants if not inside(o)]
-        for x, y in screen.objects(img, v):
-            de, dn = v.to_metres(x, y)
-            self.objects.append((pe + de, pn + dn))
-        for x, y in screen.plants(img, v):
-            de, dn = v.to_metres(x, y)
-            self.plants.append((pe + de, pn + dn))
-        self.seen.append(box)
+        self.samples = [o for o in self.samples
+                        if not (box[0] <= o[0] <= box[2] and box[1] <= o[1] <= box[3])]
+        occ, col = screen.coverage(img, v)
+        full = full_coverage(v)
+        step = max(6, v.ring_px // 4)  # half-resolution px
+        r = v.ring_px // 2             # skip points whose circle runs off the map area
+        for y in range(screen.MAP_TOP // 2 + r, screen.MAP_BOTTOM // 2 - r, step):
+            for x in range(r, screen.SIZE[0] // 2 - r, step):
+                de, dn = v.to_metres(2 * x, 2 * y)
+                self.samples.append((pe + de, pn + dn,
+                                     screen.CAPACITY * min(1.0, occ[y, x] / full),
+                                     screen.CAPACITY * min(1.0, col[y, x] / full)))
 
-    def _seen_fraction(self, e, n):
-        pts = [(e + RING_M * r * math.cos(a), n + RING_M * r * math.sin(a))
-               for r in (0.0, 0.5, 0.9) for a in [k * math.pi / 6 for k in range(12 if r else 1)]]
-        inside = sum(any(b[0] <= x <= b[2] and b[1] <= y <= b[3] for b in self.seen) for x, y in pts)
-        return inside / len(pts)
+    def _nearest(self, e, n):
+        best, best_d = None, (RING_M / 3) ** 2
+        for o in self.samples:
+            d = (o[0] - e) ** 2 + (o[1] - n) ** 2
+            if d < best_d:
+                best, best_d = o, d
+        return best
 
     def crowding(self, e, n):
-        """Estimated buildings in a ring centred at (e, n); unknown areas count as half full."""
-        frac = self._seen_fraction(e, n)
-        count = sum((o[0] - e) ** 2 + (o[1] - n) ** 2 <= RING_M ** 2 for o in self.objects)
-        # zoomed out, neighbouring buildings can merge into one object; plants are counted apart
-        count = max(count, self.plants_in(e, n))
-        if frac < 0.25:
-            return UNKNOWN_CROWDING
-        return count / frac
+        """Estimated buildings in a small circle centred at (e, n); unseen counts as half full."""
+        o = self._nearest(e, n)
+        return UNKNOWN_CROWDING if o is None else max(o[2], o[3])
 
     def plants_in(self, e, n):
-        """Low-level plants seen in a ring centred at (e, n) (unseen parts count as none)."""
-        return sum((o[0] - e) ** 2 + (o[1] - n) ** 2 <= RING_M ** 2 for o in self.plants)
+        """Estimated low-level plants in a small circle centred at (e, n) (unseen: none)."""
+        o = self._nearest(e, n)
+        return 0 if o is None else round(o[3])
 
     def next_spot(self, pos, graph, mode):
         """(mode used, (score, goal, heading, road metres, buildings, plants)) or (mode, None)."""
@@ -173,6 +173,23 @@ async def walk_via_panel(start, points):
         except Exception:
             pass
         raise
+
+
+def full_coverage(v):
+    """Share of a circle covered when it is full: emoji fill more of the grid when zoomed out
+    (measured: ~0.8 at the widest zoom, ~0.2 at normal zoom)."""
+    grid = v.px_per_m * screen.GRID_M
+    return float(min(0.85, max(0.15, 0.85 * (36.0 / grid) ** 1.1)))
+
+
+def here_counts(img):
+    """(buildings, low-level plants) estimated in the small circle around the player."""
+    v = screen.view(img)
+    occ, col = screen.coverage(img, v)
+    x, y = v.player[0] // 2, v.player[1] // 2
+    full = full_coverage(v)
+    return (round(screen.CAPACITY * min(1.0, occ[y, x] / full)),
+            round(screen.CAPACITY * min(1.0, col[y, x] / full)))
 
 
 async def walk(dev, graph, start, goal, dry_run):
@@ -266,7 +283,8 @@ async def farm_here(dev):
             state["on_map"] = screen.on_map(img)
             if not state["on_map"]:
                 continue
-            bars = screen.bars(img)  # anywhere on the map: Upgrade all also reaches plants outside the ring
+            # yellow bars (not drawn when fully zoomed out) or the orange upgrade glow
+            bars = screen.bars(img) or screen.glow(img, screen.view(img)) > GLOW_BUSY
             if bars:
                 busy += 1
                 last_bar = time.monotonic()
@@ -307,10 +325,9 @@ async def main(args):
             try:
                 img = await ensure_zoom(dev) if AUTO_ZOOM and not args.dry_run else await screen_on_map(dev)
                 world.add_view(pos, img)
-                v = screen.view(img)
-                plants_here = len(v.in_ring(screen.plants(img, v), 0))
-                here = max(len(v.in_ring(screen.objects(img, v), 0)), plants_here)
-                log(f"here: {here} buildings, {plants_here} low-level plants in the ring")
+                here, plants_here = here_counts(img)
+                here = max(here, plants_here)
+                log(f"here: ~{here} buildings, ~{plants_here} low-level plants in the circle")
                 # Empty spots come first: in a full spot don't stop to build/upgrade when the mode
                 # is "empty", or (auto) when an empty spot is reachable nearby.
                 skip = False
