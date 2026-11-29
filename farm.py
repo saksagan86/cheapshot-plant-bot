@@ -17,6 +17,7 @@ import argparse
 import asyncio
 import json
 import math
+import random
 import os
 import time
 import urllib.request
@@ -36,7 +37,7 @@ UNKNOWN_CROWDING = 9.0   # a circle not seen yet counts as about half full
 MIN_WORK = 8             # auto: only stop where a circle has at least this much work (plants + free places)
 EMPTY_ENOUGH = 5         # auto mode: the small circle holds ~15-18; at most this many = empty
 MIN_PLANTS = 3           # upgrade mode: only walk to rings with at least this many low-level plants
-UPGRADE_EVERY = 1.5      # seconds between Upgrade all presses (the gesture itself takes ~0.6 s)
+UPGRADE_EVERY = (3.0, 6.0)  # random seconds between Upgrade all presses: a human pace (1.5 s, ~40/min, got the game closed twice)
 QUIET_SEC = 25           # no yellow bar seen for this long = everything here is maxed
 MIN_STAY_SEC = 60        # low-level upgrades finish in a second or two, between two (slow) screenshots
 SPOT_MAX_MIN = 30        # never stay longer than this at one spot
@@ -290,7 +291,7 @@ async def farm_here(dev):
             if state["on_map"] and fresh:  # never press blind or over a menu/popup
                 await asyncio.to_thread(dev.gesture, "upgrade")
                 state["presses"] += 1
-            await asyncio.sleep(UPGRADE_EVERY)
+            await asyncio.sleep(random.uniform(*UPGRADE_EVERY))
 
     presser = asyncio.create_task(press())
     busy, last_bar = 0, time.monotonic()
