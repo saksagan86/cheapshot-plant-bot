@@ -266,9 +266,9 @@ async def walk(dev, graph, start, goal, dry_run, world=None):
 
 async def screen_on_map(dev, wait_sec=120):
     """A screenshot of the plain map; waits (touching nothing) while a menu or popup is open.
-    If the game itself was closed (it can crash), it is opened again."""
+    If the game is closed it waits for the user to open it: the bot never starts the game."""
     t0 = time.monotonic()
-    warned, checked = False, 0.0
+    warned, checked, closed = False, 0.0, False
     while True:
         img = await dev.screenshot()
         if screen.on_map(img):
@@ -280,11 +280,15 @@ async def screen_on_map(dev, wait_sec=120):
         if now - t0 > 10 and now - checked > 30:
             checked = now
             if not await dev.game_running():
-                log("Cheapshot was closed - opening it again")
-                await dev.open_game()
-                await asyncio.sleep(15)
-                t0 = time.monotonic()
+                if not closed:
+                    log("Cheapshot is closed - waiting until you open it (the bot never opens it)")
+                    closed = True
+                t0 = time.monotonic()   # keep waiting, however long it takes
+                await asyncio.sleep(3)
                 continue
+            if closed:
+                log("Cheapshot is open again")
+                closed = False
         if now - t0 > wait_sec:
             raise RuntimeError("the map did not come back for 2 minutes")
         await asyncio.sleep(3)
