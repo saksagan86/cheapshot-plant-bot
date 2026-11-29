@@ -211,53 +211,29 @@ def objects(img, v):
     return merged
 
 
-def _bar_shape(yellow, black, part):
-    """A real progress bar: every column is (nearly) all yellow or all black, the yellow part
-    runs from the left end and the black part fills the rest, with the same height throughout.
-    Piles of dropped mods can have yellow next to black, but never in that shape."""
-    h, w = part.shape
-    cols = []
-    for c in range(w):
-        col = part[:, c]
-        n = col.sum()
-        if n < 0.6 * h:           # ragged column: not a solid bar
-            cols.append("x")
-            continue
-        fy, fk = (yellow[:, c] & col).sum() / n, (black[:, c] & col).sum() / n
-        cols.append("y" if fy > 0.7 else "k" if fk > 0.7 else "x")
-    edge = 2                       # rounded ends are anti-aliased
-    inner = cols[edge:w - edge] if w > 2 * edge + 4 else cols
-    if not inner or inner.count("x") > max(1, len(inner) // 10):
-        return False
-    seq = "".join(c for c in inner if c != "x")
-    n_y, n_k = seq.count("y"), seq.count("k")
-    if n_y == 0:                   # no filling at all: could be anything black
-        return False
-    return seq == "y" * n_y + "k" * n_k   # yellow first (from the left), then black: one change
+BAR_YELLOW = np.array([67, 199, 246])   # BGR: the bars' flat UI yellow, the same at every zoom
 
 
 def bars(img):
-    """Upgrade progress bars: thin horizontal bars, pure black with a yellow filling (also drawn
-    fully zoomed out, where the yellow part can be very short or not there yet)."""
-    hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
-    h, s, v = hsv[..., 0], hsv[..., 1], hsv[..., 2]
-    yellow = (h >= 15) & (h <= 32) & (s > 140) & (v > 200)
-    black = v < 8                       # bars are pure black; gaps between emoji are ~17
-    m = (yellow | black).astype(np.uint8)
+    """Upgrade progress bars, found by their exact flat yellow (emoji yellows are shaded and
+    different): a thin filled strip of that colour with pure black right after it (the part
+    still to fill), or a long one. Works when bars overlap, fully zoomed out included."""
+    near = np.abs(img.astype(np.int16) - BAR_YELLOW).max(axis=2) <= 6
+    m = near.astype(np.uint8)
     m[:MAP_TOP] = 0
     m[MAP_BOTTOM:] = 0
     x0, y0, x1, y1 = RIGHT_PANEL
     m[y0:y1, x0:x1] = 0
-    n, lab, st, cen = cv2.connectedComponentsWithStats(m)
+    black = img.max(axis=2) < 10
+    n, _, st, cen = cv2.connectedComponentsWithStats(m)
     out = []
     for i in range(1, n):
-        x, y, w, hh, a = st[i]
-        if not (5 <= hh <= 16 and w >= 2.5 * hh and a >= 0.6 * w * hh and w <= 140):
+        x, y, w, h, a = st[i]
+        if a < 12 or h > 14 or w < 3 or a < 0.6 * w * h:
             continue
-        if _bar_shape(yellow[y:y + hh, x:x + w], black[y:y + hh, x:x + w], lab[y:y + hh, x:x + w] == i):
+        if w >= 25 or black[y:y + h, x + w:x + w + 4].mean() > 0.3:
             out.append((int(cen[i][0]), int(cen[i][1])))
     return out
-
 def plants(img, v):
     """Screen points of low-level plants (🌵🌻🌹🌺🍄🌳🌲🎄): the colourful buildings.
 
