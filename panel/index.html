@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>GeoShim Motion Controller</title>
+  <title>Cheapshot Control Panel</title>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
   <style>
     :root { color-scheme: dark; font-family: Inter, ui-sans-serif, system-ui, sans-serif; background: #0d1320; color: #e9f0ff; }
@@ -170,11 +170,24 @@
         startBtn.disabled = true;
         return;
       }
-      // Smooth trackpad zoom: fractional zoom levels and many pixels of scrolling per level.
+      // Smooth, continuous zoom (like Google Maps): Leaflet's own wheel zoom jumps in steps, so
+      // trackpad scrolling and pinching are handled here and applied every animation frame.
       const map = L.map('map', {
-        zoomControl: true, boxZoom: false,
-        zoomSnap: 0.1, zoomDelta: 0.5, wheelPxPerZoomLevel: 160, wheelDebounceTime: 10
+        zoomControl: true, boxZoom: false, scrollWheelZoom: false, zoomSnap: 0, zoomDelta: 1
       }).setView([lat, lon], 15);
+      let wheelDelta = 0, wheelPoint = null, wheelFrame = 0;
+      map.getContainer().addEventListener('wheel', e => {
+        e.preventDefault();
+        const px = e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 600 : 1;  // lines/pages to pixels
+        wheelDelta += e.deltaY * px * (e.ctrlKey ? 4 : 1);  // a trackpad pinch sends small deltas with ctrlKey
+        wheelPoint = map.mouseEventToContainerPoint(e);
+        if (!wheelFrame) wheelFrame = requestAnimationFrame(() => {
+          wheelFrame = 0;
+          const z = Math.max(map.getMinZoom(), Math.min(map.getMaxZoom(), map.getZoom() - wheelDelta / 250));
+          wheelDelta = 0;
+          map.setZoomAround(wheelPoint, z, { animate: false });
+        });
+      }, { passive: false });
       L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
         maxZoom: 19, attribution: '&copy; OpenStreetMap contributors'
       }).addTo(map);
@@ -701,16 +714,16 @@
         try { await api('/api/bot/stop', {}); } catch (e) { status.textContent = 'Bot stop failed: ' + e.message; }
         await pollBot();
       };
-      // Where the phone really is. If GeoShim is already on, show that point, so pressing Start
-      // without picking another point carries on from there instead of an old browser draft.
-      // Clicking the map still picks a different starting point, as before.
+      // Where the phone really is. If GeoShim is already on, adopt that point and treat the
+      // session as started: WASD carries on from there, and picking a new start point needs
+      // Stop first (so the player never jumps to an old browser draft).
       async function syncPosition() {
         try {
           const st = (await api('/api/status')).status;
-          if (st.enabled && st.has_coordinate && !running) {
-            lat = st.latitude; lon = st.longitude; heading = -1;
+          if (st.enabled && st.has_coordinate) {
+            lat = st.latitude; lon = st.longitude; running = true; heading = -1;
             position(); map.setView([lat, lon], map.getZoom()); controls();
-            status.textContent = 'Showing the phone\'s current GeoShim position. Click the map to pick another start point.';
+            status.textContent = 'GeoShim is already on: continuing from the phone\'s current position. Stop first to pick a new start point.';
           }
         } catch { /* phone unreachable for now */ }
       }
