@@ -229,7 +229,7 @@ function botLog(line) {
   if (bot.log.length > 200) bot.log.splice(0, bot.log.length - 200);
 }
 function botRunning() { return Boolean(bot.child); }
-function startBot(mode, speedRange) {
+function startBot(mode, speedRange, driveTo, driveAfterMin) {
   if (botRunning()) throw Error('A bot is already running; stop it first');
   if (!BOT_MODES[mode]) throw Error('Unknown bot mode');
   if (activeRoute()) throw Error('Cancel the active route first');
@@ -240,6 +240,15 @@ function startBot(mode, speedRange) {
     numeric(lo, 1, 60, 'bot speed'); numeric(hi, lo, 60, 'bot speed');
     args.push('--speed-min', String(lo), '--speed-max', String(hi));
     bot.speedRange = [lo, hi];
+  }
+  if (Array.isArray(driveTo)) {   // once: drive there by car after driveAfterMin minutes, then farm
+    const [lat, lon] = driveTo;
+    numeric(lat, -90, 90, 'drive latitude'); numeric(lon, -180, 180, 'drive longitude');
+    args.push('--drive-to', lat + ',' + lon);
+    if (driveAfterMin !== undefined) {
+      numeric(driveAfterMin, 0, 180, 'minutes before driving');
+      args.push('--drive-after-min', String(driveAfterMin));
+    }
   }
   const child = spawn(BOT_PYTHON, args, { cwd: FARM_DIR, shell: false, windowsHide: true });
   bot.child = child; bot.mode = mode; bot.startedAt = Date.now(); bot.log = [];
@@ -394,7 +403,7 @@ http.createServer(async (req, res) => {
     }
     if (req.method === 'POST' && path === '/api/bot/start') {
       const body = await jsonBody(req);
-      startBot(body.mode, body.speedRange);
+      startBot(body.mode, body.speedRange, body.driveTo, body.driveAfterMin);
       return respond(res, 200, { ok: true });
     }
     if (req.method === 'POST' && path === '/api/bot/stop') {

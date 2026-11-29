@@ -28,6 +28,7 @@ from device import Device
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROADS = os.path.join(HERE, "data", "rotterdam_roads.json")
+CARS = os.path.join(HERE, "data", "rotterdam_car.json")   # car roads with speed limits (README)
 
 RING_M = screen.RING_M   # ~150 m: Build all and Upgrade all work on everything inside this ring
 STEP_DISTANCES = (60, 90, 120, 160, 200, 300, 450, 650)  # next circle centre (m, straight line); fully zoomed out the screen shows ~1.5 km
@@ -45,6 +46,7 @@ SPOT_MAX_MIN = 30        # never stay longer than this at one spot
 FEW_BARS = 2             # at most this many plants still upgrading for FEW_WINDOW_SEC...
 FEW_WINDOW_SEC = 60      # ...after at least FEW_PEAK were going at once: leave the stragglers
 FEW_PEAK = 5
+BUILD_CHECK_FREE = 6     # with this many free places or more, check that Build all filled them
 CAMERA_SETTLE = 5.0      # the camera re-centres on the player a few seconds after it stops
 RING_PX_OK = (200, 300)  # zoom the map so the small circle is about this big (normal zoom: 309 px)
 RING_PX_TARGET = 250
@@ -333,7 +335,7 @@ async def map_view(dev, touch=True, tries=4):
             log(f"player {where}, not in the middle - tapping the profile bar to centre the camera")
             told = True
         await asyncio.to_thread(dev.recenter)
-        await asyncio.sleep(2.5)
+        await asyncio.sleep(4.0)   # let the camera finish sliding before anything is pressed
     log("could not centre the camera on the player - reading the screen as it is")
     return img
 
@@ -365,7 +367,37 @@ async def capture_and_build(dev):
     await asyncio.sleep(2.0)
 
 
-async def farm_here(dev):
+async def drive(dev, cars, start, dest):
+    """Drive by car from start to (near) dest: the fastest roads, motorways included, at a
+    driver's speeds (geo.Drive). Steps GeoShim directly, one fix about every 0.9 s; never a jump.
+    Returns where it stopped."""
+    found = cars.route(start, dest)
+    if not found:
+        log("no car route found, staying here")
+        return start
+    points, ranges = found
+    points, ranges = [start] + points, [(15, 30)] + ranges   # pull out onto the road
+    car = geo.Drive(points, ranges)
+    mins = sum(geo.distance_m(a, b) / ((lo + hi) / 2 / 3.6) for (a, b), (lo, hi) in zip(zip(points, points[1:]), ranges)) / 60
+    log(f"driving {car.total / 1000:.1f} km by car (~{mins:.0f} min)")
+    last, pos, shown = time.monotonic(), start, -1
+    while not car.done:
+        await asyncio.sleep(geo.TICK_SEC)
+        now = time.monotonic()
+        dt = max(0.0, min(now - last, 2.0))
+        last = now
+        pos, v, course = car.step(dt)
+        await dev.move(pos, v, course)
+        km = int(car.s // 2000)
+        if km != shown:  # a line every 2 km
+            shown = km
+            log(f"  {car.s / 1000:.1f}/{car.total / 1000:.1f} km, {v * 3.6:.0f} km/h")
+    await dev.move(pos, 0, -1)
+    log("arrived by car, back to cycling speed")
+    return pos
+
+
+async def farm_here(dev, deadline=None):
     """Upgrade all until no yellow bar shows up any more (Capture/Build all were done on arrival).
 
     Pressing and looking run side by side: a screenshot takes 3-4 s over Wi-Fi, so waiting for
@@ -389,6 +421,9 @@ async def farm_here(dev):
         while time.monotonic() - last_bar < QUIET_SEC or time.monotonic() - t0 < MIN_STAY_SEC:
             if time.monotonic() - t0 > SPOT_MAX_MIN * 60:
                 log(f"still upgrading after {SPOT_MAX_MIN} min, moving on")
+                break
+            if deadline and time.monotonic() >= deadline:
+                log("time to drive on")
                 break
             if presser.done():
                 presser.result()  # re-raises a lost connection
@@ -454,6 +489,11 @@ async def main(args):
     pos = await dev.position()
     world = World(pos)
     idle = 0
+    drive_at = None
+    if args.drive_to:
+        drive_at = time.monotonic() + args.drive_after_min * 60
+        geo.CarGraph(CARS)   # build/check the car roads now, not after the farming
+        log(f"will drive to {args.drive_to[0]:.5f}, {args.drive_to[1]:.5f} by car after ~{args.drive_after_min:.0f} min here")
     log(f"started, mode {args.mode}", "(dry run)" if args.dry_run else "")
     try:
         while True:
@@ -472,6 +512,21 @@ async def main(args):
                 # in "auto" skip a spot with little work when a circle with enough work is near.
                 if not args.dry_run:
                     await capture_and_build(dev)   # at every stop, even when moving on right away
+                    # A gesture can get lost (e.g. while the camera is still sliding): where there
+                    # was room, check that the circle really filled up, else try again.
+                    for attempt in range(2):
+                        if here > screen.CAPACITY - BUILD_CHECK_FREE:
+                            break
+                        await asyncio.sleep(2.0)
+                        after = await map_view(dev)
+                        if not screen.view(after).measured:
+                            break
+                        now_here, now_plants = here_counts(after)
+                        if now_here >= here + BUILD_CHECK_FREE // 2:
+                            here, plants_here = max(now_here, now_plants), now_plants
+                            break
+                        log(f"Build all seems to have done nothing (~{now_here} buildings, was ~{here}) - trying again")
+                        await capture_and_build(dev)
                 skip = False
                 if args.mode == "empty":
                     skip = here > EMPTY_ENOUGH
@@ -481,7 +536,7 @@ async def main(args):
                 if skip:
                     log(f"little to do here (work ~{work(here, plants_here):.0f}), moving on")
                 elif not args.dry_run:
-                    if await farm_here(dev):
+                    if await farm_here(dev, drive_at):
                         idle = 0
                     else:
                         idle += 1
@@ -492,6 +547,13 @@ async def main(args):
                 world.visited.append(geo.local_m(world.origin, pos))
                 if not args.dry_run:
                     world.mark_full(pos)   # Build all just filled this circle, whatever the screen says
+                if drive_at and time.monotonic() >= drive_at and not args.dry_run:
+                    # once: drive to the place asked for, then farm there as usual
+                    pos = await drive(dev, geo.CarGraph(CARS), pos, args.drive_to)
+                    drive_at = None
+                    world = World(pos)
+                    await asyncio.sleep(CAMERA_SETTLE)
+                    continue
                 used, spot = world.next_spot(pos, graph, args.mode)
                 if spot is None:
                     if graph.nearest(pos, max_m=500) is None:
@@ -542,6 +604,11 @@ if __name__ == "__main__":
     ap.add_argument("--controller", help="web panel URL; walking then goes through it (set by the panel)")
     ap.add_argument("--speed-min", type=float, help="walking speed range, km/h (default 17)")
     ap.add_argument("--speed-max", type=float, help="walking speed range, km/h (default 23)")
+    ap.add_argument("--drive-to", type=lambda s: tuple(float(x) for x in s.split(",")),
+                    help="LAT,LON: once, drive there by car (motorways ~100-120, town ~50 km/h), "
+                         "then farm there at cycling speed")
+    ap.add_argument("--drive-after-min", type=float, default=10.0,
+                    help="farm this many minutes before driving off (default 10)")
     args = ap.parse_args()
     if args.speed_min and args.speed_max and 1 <= args.speed_min <= args.speed_max <= 60:
         geo.WALK_KMH_RANGE = (args.speed_min, args.speed_max)

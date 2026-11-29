@@ -46,3 +46,31 @@ class CruiseTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DriveTests(unittest.TestCase):
+    def test_drive_is_smooth_stays_under_limits_and_stops_at_the_end(self):
+        import random
+        start = (51.9, 4.47)
+        # 2 km of motorway, a right-angle turn, then 500 m of town road
+        a = geo.offset(start, 0, 2000)
+        b = geo.offset(a, 500, 0)
+        car = geo.Drive([start, a, b], [(100, 120), (40, 50)], random.Random(2))
+        prev, prev_v, t = start, 0.0, 0.0
+        while not car.done:
+            pos, v, heading = car.step(0.9)
+            t += 0.9
+            self.assertLessEqual(geo.distance_m(prev, pos), v * 0.9 + 0.01)   # no jumps
+            self.assertLessEqual(v - prev_v, geo.Drive.ACC * 0.9 + 1e-6)       # gentle speeding up
+            self.assertLessEqual(prev_v - v, geo.Drive.BRAKE * 0.9 + 1e-6)     # and braking
+            self.assertLessEqual(v * 3.6, 120 + 1e-6)
+            if car.seg == 1 and geo.distance_m(pos, a) > 50:
+                self.assertLessEqual(v * 3.6, 50 + 1e-6)                       # town limit kept
+            prev, prev_v = pos, v
+            self.assertLess(t, 600)
+        self.assertLess(geo.distance_m(prev, b), 1.0)
+
+    def test_motorway_speeds(self):
+        self.assertEqual(geo.car_speed_range({"highway": "motorway", "maxspeed": "100"}), (100, 120))
+        self.assertEqual(geo.car_speed_range({"highway": "residential"}), (20, 30))
+        self.assertEqual(geo.car_speed_range({"highway": "primary", "maxspeed": "50"}), (40, 50))
