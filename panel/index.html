@@ -1,0 +1,728 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GeoShim Motion Controller</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <style>
+    :root { color-scheme: dark; font-family: Inter, ui-sans-serif, system-ui, sans-serif; background: #0d1320; color: #e9f0ff; }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; }
+    header { padding: 14px 23px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid #273448; }
+    h1 { font-size: 19px; margin: 0; }
+    .tag { background: #263b55; border-radius: 20px; padding: 6px 10px; font-size: 12px; color: #c5daf9; }
+    main { display: grid; grid-template-columns: minmax(350px, 1fr) 320px; min-height: calc(100vh - 57px); }
+    #map { width: 100%; min-height: 640px; background: #c9dfcd; }
+    aside { padding: 24px; border-left: 1px solid #263448; background: #121e2e; }
+    .panel { border: 1px solid #344258; background: #19273a; border-radius: 14px; padding: 15px; margin-bottom: 18px; }
+    h2 { font-size: 15px; margin: 0 0 13px; }
+    label { display: block; color: #b9c8dd; font-size: 13px; margin-bottom: 9px; }
+    button, select, input[type=text] { background: #304767; color: #f5f8ff; border: 1px solid #516a8c; padding: 10px 12px; border-radius: 9px; font: inherit; }
+    button { cursor: pointer; }
+    input[type=text] { width: 100%; margin-bottom: 10px; }
+    button:hover:not(:disabled) { background: #3c587c; }
+    button:disabled { opacity: .45; cursor: not-allowed; }
+    button.primary { background: #2764d6; border-color: #4684f5; }
+    button.danger { background: #75343a; border-color: #a34e58; }
+    .actions { display: flex; gap: 7px; flex-wrap: wrap; }
+    .actions button { flex: 1; }
+    select { width: 100%; margin-bottom: 12px; }
+    input[type=range] { width: 100%; accent-color: #5694f0; }
+    .small { font-size: 12px; color: #a2b1c5; line-height: 1.6; }
+    .coordinates { color: #a8e3ce; font-family: ui-monospace, Consolas, monospace; font-size: 13px; overflow-wrap: anywhere; }
+    .keys { display: grid; grid-template-columns: repeat(3, 44px); grid-template-rows: repeat(2, 40px); justify-content: center; gap: 5px; margin: 14px auto; }
+    kbd { display: grid; place-items: center; background: #2a3c54; color: #dfeaff; border: 1px solid #5b7599; border-radius: 6px; font: bold 17px ui-monospace,monospace; }
+    kbd.on { background: #2368c9; border-color: #9ac3ff; }
+    #status { white-space: pre-wrap; min-height: 35px; }
+    .route-list { list-style: none; padding: 0; margin: 12px 0; max-height: 160px; overflow-y: auto; }
+    .route-list li { display: flex; align-items: center; gap: 8px; font-size: 12px; padding: 7px 0; border-bottom: 1px solid #304258; }
+    .route-list li.done { color: #50dfa9; }
+    .route-list li.active { color: #91beff; font-weight: bold; }
+    .route-list .point { flex: 1; font-family: ui-monospace, Consolas, monospace; }
+    .route-list button.remove-pin { flex: 0 0 auto; padding: 2px 8px; font-weight: bold; }
+    .route-pin { display: grid; place-items: center; width: 25px; height: 25px; border-radius: 50%; background: #2764d6; border: 2px solid white; color: white; font: bold 12px sans-serif; box-shadow: 0 2px 8px #0008; }
+    .route-pin.reached { background: #15936e; }
+    .hint { padding: 8px; border-radius: 8px; background: #243955; }
+    .switch { display: flex; align-items: center; gap: 8px; }
+    .switch input { accent-color: #4d95ff; }
+    .switch label { margin: 0; }
+    .leaflet-container { font-family: system-ui, sans-serif; }
+    #map.pin-mode, #map.pin-mode .leaflet-grab { cursor: crosshair !important; }
+    #pinMode[aria-pressed="true"] { background: #21634f; border-color: #4bbf95; }
+    a { color: #9ecaff; }
+    #botLog { font: 11px/1.45 ui-monospace, Consolas, monospace; color: #b9d3ef; background: #101a28; border: 1px solid #2c3d55; border-radius: 8px; padding: 8px; max-height: 190px; overflow-y: auto; white-space: pre-wrap; margin: 10px 0 0; }
+    #botState.on { color: #50dfa9; }
+    @media (max-width: 850px) { main { grid-template-columns: 1fr; } #map { min-height: 55vh; } aside { border-left: 0; border-top: 1px solid #344258; } }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>◉ Cheapshot Control Panel</h1>
+    <span id="connection" class="tag">Checking connection…</span>
+  </header>
+  <main>
+    <div id="map" aria-label="Interactive map; click to choose a starting coordinate"></div>
+    <aside>
+      <section class="panel">
+        <h2>Session</h2>
+        <div class="actions">
+          <button class="primary" id="start">Start</button>
+          <button id="pause" disabled>Pause</button>
+          <button class="danger" id="stop" disabled>Stop</button>
+        </div>
+        <p class="small">Click the map to select a starting point before starting. Start activates GeoShim once; subsequent movement uses live coordinate updates. Stop first closes Cheapshot, then restores GPS.</p>
+        <p id="status" class="small">Idle</p>
+      </section>
+      <section class="panel">
+        <h2>Motion</h2>
+        <label for="preset">Preset</label>
+        <select id="preset">
+          <option value="5">Walking — 5 km/h</option>
+          <option value="10">Running — 10 km/h</option>
+          <option value="20">Cycling — 20 km/h</option>
+          <option value="60">Driving — 60 km/h</option>
+          <option value="120">Fast — 120 km/h</option>
+          <option value="200">Express — 200 km/h</option>
+        </select>
+        <label for="speed">Speed: <strong id="speedValue">5.0</strong> km/h</label>
+        <input type="range" id="speed" min="1" max="300" step="1" value="5">
+        <div class="keys" aria-label="WASD keyboard directions">
+          <span></span><kbd id="keyw">W</kbd><span></span>
+          <kbd id="keya">A</kbd><kbd id="keys">S</kbd><kbd id="keyd">D</kbd>
+        </div>
+        <p class="small">Hold W/A/S/D to move. Diagonal movement is normalized. Release keys to stop. The phone receives approximately one GPS update per second. Higher speeds may be rejected by some apps.</p>
+      </section>
+      <section class="panel">
+        <h2>Autopilot route</h2>
+        <p class="small hint">Click <strong>Add pins</strong>, then click the map to place numbered stops. Click <strong>Done adding pins</strong> when finished. Shift+click also adds a pin at any time.</p>
+        <div class="actions">
+          <button id="pinMode" aria-pressed="false">Add pins</button>
+          <button id="follow">Follow pins</button>
+          <button id="undoPin">Undo last</button>
+          <button id="clearRoute">Clear pins</button>
+        </div>
+        <ul id="routeList" class="route-list" aria-live="polite"><li>No waypoints. Use Add pins, then click the map.</li></ul>
+        <label for="routeName">Route name</label>
+        <input type="text" id="routeName" maxlength="60" placeholder="e.g. Monument tour" autocomplete="off">
+        <div class="actions">
+          <button id="saveRoute">Save route</button>
+          <button id="loadRoute">Load selected</button>
+        </div>
+        <label for="savedRoutes">Saved routes (this browser)</label>
+        <select id="savedRoutes"><option value="">Select a saved route…</option></select>
+        <p class="small">Your named routes are saved locally in this browser, not on the iPhone. Loading a route does not activate GPS spoofing.</p>
+        <p class="small" id="routeProgress">Route distance: 0 km</p>
+        <div class="switch">
+          <input id="autoStop" type="checkbox" checked>
+          <label for="autoStop">Close Cheapshot, then restore GPS at route end</label>
+        </div>
+        <p class="small">With this checked, route completion force-closes Cheapshot, verifies it is gone, then restores real GPS. If closure fails, spoofing remains enabled. The Stop button follows the same safe order.</p>
+        <p class="small"><a href="https://cheapshot.pro/map" target="_blank" rel="noopener noreferrer">Open Cheapshot Pro monument map ↗</a> (a separate community map; sign-in may be required for monuments).</p>
+      </section>
+      <section class="panel">
+        <h2>Bots</h2>
+        <label for="botMode">Mode</label>
+        <select id="botMode">
+          <option value="farm-auto">Farm – auto (empty spots first, then low-level plants)</option>
+          <option value="farm-empty">Farm – empty spots only</option>
+          <option value="farm-upgrade">Farm – upgrade low-level plants only</option>
+        </select>
+        <div class="actions">
+          <button class="primary" id="botStart">Start bot</button>
+          <button class="danger" id="botStop" disabled>Stop bot</button>
+        </div>
+        <p class="small" id="botState">No bot running.</p>
+        <p class="small">While a bot runs it does all the moving (on roads, through this page): WASD, pins and Start are locked. Stop bot leaves the player standing where it is.</p>
+        <pre id="botLog" hidden></pre>
+      </section>
+      <section class="panel">
+        <h2>Coordinates</h2>
+        <p class="coordinates" id="coords">51.9225000, 4.4791700</p>
+        <p class="small" id="heading">Direction: stopped</p>
+        <button id="center">Center map</button>
+        <p class="small">Local tool for development and controlled GPS testing. Games may reject or log simulated locations; successful delivery is not guaranteed.</p>
+      </section>
+    </aside>
+  </main>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script>
+    (() => {
+      const byId = id => document.getElementById(id);
+      const status = byId('status');
+      const startBtn = byId('start'), pauseBtn = byId('pause'), stopBtn = byId('stop');
+      const pinBtn = byId('pinMode'), followBtn = byId('follow'), clearBtn = byId('clearRoute'), autoStop = byId('autoStop');
+      const undoBtn = byId('undoPin'), saveRouteBtn = byId('saveRoute'), loadRouteBtn = byId('loadRoute');
+      const savedRoutes = byId('savedRoutes');
+      const ROUTES_KEY = 'geoshim.savedRoutes.v1';
+      const DRAFT_KEY = 'geoshim.routeDraft.v1';
+      let lat = 51.9225, lon = 4.47917;
+      let running = false, paused = false, starting = false, stopping = false, autopilot = false, finishing = false;
+      let speedKmh = 5, lastFrame = 0, lastSend = 0, dirty = false, inFlight = null;
+      let wasMoving = false, heading = -1, routeIndex = 0, routeNotice = '', pinMode = false;
+      let botRunning = false, botRoute = null;
+      const keys = new Set(), waypoints = [];
+      const R = 6371000;
+      const rad = x => x * Math.PI / 180;
+
+      if (!window.L) {
+        status.textContent = 'Map library unavailable. Check internet access.';
+        startBtn.disabled = true;
+        return;
+      }
+      const map = L.map('map', { zoomControl: true, boxZoom: false }).setView([lat, lon], 15);
+      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        maxZoom: 19, attribution: '&copy; OpenStreetMap contributors'
+      }).addTo(map);
+      const marker = L.circleMarker([lat, lon], {
+        radius: 10, color: '#ffffff', weight: 3, fillColor: '#2764d6', fillOpacity: 1
+      }).addTo(map);
+      marker.bindTooltip('GeoShim position', { direction: 'top' });
+      const routeLine = L.polyline([], { color: '#48dbab', weight: 3, dashArray: '6,7' }).addTo(map);
+      function distance(a, b) {
+        const dLat = rad(b.lat - a.lat), dLon = rad(b.lon - a.lon);
+        const f = Math.sin(dLat / 2) ** 2 +
+          Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLon / 2) ** 2;
+        return 2 * R * Math.atan2(Math.sqrt(f), Math.sqrt(Math.max(0, 1 - f)));
+      }
+      function position() {
+        marker.setLatLng([lat, lon]);
+        byId('coords').textContent = lat.toFixed(7) + ', ' + lon.toFixed(7);
+        byId('heading').textContent = heading < 0 ? 'Direction: stopped' : 'Direction: ' + heading.toFixed(0) + '°';
+      }
+      function pinIcon(i, done) {
+        return L.divIcon({
+          className: '', iconSize: [25, 25], iconAnchor: [12, 12],
+          html: '<span class="route-pin' + (done ? ' reached' : '') + '">' + (i + 1) + '</span>'
+        });
+      }
+      function addPin(p) {
+        // Leaflet click coordinates use "lng"; route API coordinates use "lon".
+        const point = { lat: Number(p.lat), lon: Number(p.lon ?? p.lng) };
+        if (!Number.isFinite(point.lat) || !Number.isFinite(point.lon)) {
+          status.textContent = 'Cannot add pin: invalid map coordinates.';
+          return false;
+        }
+        const index = waypoints.length;
+        point.marker = L.marker([point.lat, point.lon], {
+          interactive: false, icon: pinIcon(index, false)
+        }).addTo(map);
+        waypoints.push(point);
+        controls();
+        return true;
+      }
+      function renderRoute() {
+        const list = byId('routeList');
+        list.replaceChildren();
+        let remaining = 0, cursor = { lat, lon };
+        const rest = waypoints.slice(routeIndex);
+        for (const p of rest) { remaining += distance(cursor, p); cursor = p; }
+        routeLine.setLatLngs(botRoute
+          ? [[lat, lon], ...botRoute.points.slice(botRoute.index).map(p => [p.lat, p.lon])]
+          : [[lat, lon], ...rest.map(p => [p.lat, p.lon])]);
+        for (let i = 0; i < waypoints.length; i++) {
+          const p = waypoints[i];
+          p.marker.setIcon(pinIcon(i, i < routeIndex));
+          const li = document.createElement('li');
+          if (i < routeIndex) li.className = 'done';
+          else if (i === routeIndex) li.className = 'active';
+          const number = document.createElement('strong');
+          number.textContent = String(i + 1) + '.';
+          const coords = document.createElement('span');
+          coords.className = 'point';
+          coords.textContent = p.lat.toFixed(5) + ', ' + p.lon.toFixed(5);
+          const remove = document.createElement('button');
+          remove.type = 'button';
+          remove.className = 'remove-pin';
+          remove.textContent = '×';
+          remove.title = 'Remove pin ' + (i + 1);
+          remove.setAttribute('aria-label', 'Remove pin ' + (i + 1));
+          remove.disabled = autopilot || starting || stopping || finishing;
+          remove.onclick = () => removePin(i);
+          li.append(number, coords, remove);
+          list.append(li);
+        }
+        if (!waypoints.length) {
+          const li = document.createElement('li');
+          li.textContent = 'No waypoints. Use Add pins, then click the map.';
+          list.append(li);
+        }
+        const etaMin = (remaining / Math.max(1, speedKmh / 3.6)) / 60;
+        byId('routeProgress').textContent = waypoints.length
+          ? (autopilot ? 'Pin ' + Math.min(routeIndex + 1, waypoints.length) + ' / ' + waypoints.length + ' · ' : '') +
+            (remaining / 1000).toFixed(2) + ' km left · ETA ' + (etaMin < 1 ? '<1' : etaMin.toFixed(0)) + ' min'
+          : 'Route distance: 0 km';
+        followBtn.textContent = autopilot ? 'Cancel route' : 'Follow pins';
+      }
+      function editableRoute() {
+        return !autopilot && !starting && !stopping && !finishing;
+      }
+      function currentDraft() {
+        return {
+          start: { lat, lon },
+          points: waypoints.map(p => ({ lat: p.lat, lon: p.lon })),
+          speedKmh, stopOnFinish: autoStop.checked
+        };
+      }
+      function rememberDraft() {
+        try {
+          localStorage.setItem(DRAFT_KEY, JSON.stringify(currentDraft()));
+        } catch { /* Browser storage may be disabled. */ }
+      }
+      function isCoordinate(p) {
+        return p && typeof p.lat === 'number' && typeof p.lon === 'number' &&
+          Number.isFinite(p.lat) && Number.isFinite(p.lon) &&
+          Math.abs(p.lat) <= 90 && Math.abs(p.lon) <= 180;
+      }
+      function isStoredRoute(r) {
+        return r && isCoordinate(r.start) && Array.isArray(r.points) &&
+          r.points.length <= 100 && r.points.every(isCoordinate) &&
+          Number.isFinite(r.speedKmh) && r.speedKmh >= 1 && r.speedKmh <= 300 &&
+          typeof r.stopOnFinish === 'boolean';
+      }
+      function clearPins() {
+        for (const p of waypoints) map.removeLayer(p.marker);
+        waypoints.length = 0;
+        routeIndex = 0;
+        controls();
+      }
+      function removePin(index) {
+        if (!editableRoute() || index < 0 || index >= waypoints.length) return;
+        map.removeLayer(waypoints[index].marker);
+        waypoints.splice(index, 1);
+        controls();
+        rememberDraft();
+        status.textContent = 'Removed pin ' + (index + 1) + '.';
+      }
+      undoBtn.onclick = () => {
+        if (!editableRoute() || !waypoints.length) return;
+        removePin(waypoints.length - 1);
+      };
+      function readSavedRoutes() {
+        try {
+          const entries = JSON.parse(localStorage.getItem(ROUTES_KEY) || '[]');
+          return Array.isArray(entries)
+            ? entries.filter(r => r && typeof r.name === 'string' && isStoredRoute(r)).slice(0, 50)
+            : [];
+        } catch {
+          return [];
+        }
+      }
+      function refreshSavedRoutes(selected = '') {
+        savedRoutes.replaceChildren();
+        const placeholder = document.createElement('option');
+        placeholder.value = '';
+        placeholder.textContent = 'Select a saved route…';
+        savedRoutes.append(placeholder);
+        for (const r of readSavedRoutes()) {
+          const option = document.createElement('option');
+          option.value = r.name;
+          option.textContent = r.name + ' (' + r.points.length + ' pins)';
+          savedRoutes.append(option);
+        }
+        savedRoutes.value = selected;
+        controls();
+      }
+      saveRouteBtn.onclick = () => {
+        if (!editableRoute() || !waypoints.length) return;
+        const name = byId('routeName').value.trim();
+        if (!name) {
+          status.textContent = 'Enter a route name first.';
+          return;
+        }
+        const routes = readSavedRoutes();
+        const existing = routes.findIndex(r => r.name.toLowerCase() === name.toLowerCase());
+        if (existing >= 0 && !window.confirm('Overwrite saved route "' + routes[existing].name + '"?')) return;
+        if (existing < 0 && routes.length >= 50) {
+          status.textContent = 'Saved route limit reached (50).';
+          return;
+        }
+        const saved = { name, ...currentDraft(), savedAt: new Date().toISOString() };
+        if (existing >= 0) routes.splice(existing, 1, saved);
+        else routes.push(saved);
+        try {
+          localStorage.setItem(ROUTES_KEY, JSON.stringify(routes));
+          refreshSavedRoutes(name);
+          status.textContent = 'Saved "' + name + '" locally with ' + waypoints.length + ' pins.';
+        } catch (e) {
+          status.textContent = 'Could not save route: ' + e.message;
+        }
+      };
+      loadRouteBtn.onclick = () => {
+        if (!editableRoute() || running) {
+          status.textContent = 'Stop the current session before loading a starting point.';
+          return;
+        }
+        const selected = readSavedRoutes().find(r => r.name === savedRoutes.value);
+        if (!selected) {
+          status.textContent = 'Select a saved route first.';
+          return;
+        }
+        clearPins();
+        lat = selected.start.lat; lon = selected.start.lon;
+        byId('routeName').value = selected.name;
+        byId('speed').value = selected.speedKmh;
+        speedKmh = selected.speedKmh;
+        byId('speedValue').textContent = speedKmh.toFixed(0);
+        autoStop.checked = selected.stopOnFinish;
+        setPinMode(false);
+        for (const p of selected.points) addPin(p);
+        position(); map.setView([lat, lon], map.getZoom());
+        controls(); rememberDraft();
+        status.textContent = 'Loaded "' + selected.name + '". Press Start or Follow pins when ready.';
+      };
+      savedRoutes.onchange = () => controls();
+      function restoreDraft() {
+        try {
+          const draft = JSON.parse(localStorage.getItem(DRAFT_KEY) || 'null');
+          if (!isStoredRoute(draft)) return;
+          lat = draft.start.lat; lon = draft.start.lon;
+          byId('speed').value = draft.speedKmh;
+          speedKmh = draft.speedKmh;
+          byId('speedValue').textContent = speedKmh.toFixed(0);
+          autoStop.checked = draft.stopOnFinish;
+          for (const p of draft.points) addPin(p);
+          map.setView([lat, lon], map.getZoom());
+        } catch { /* Ignore invalid or unavailable saved drafts. */ }
+      }
+      autoStop.onchange = rememberDraft;
+      function setPinMode(enabled) {
+        pinMode = Boolean(enabled);
+        byId('map').classList.toggle('pin-mode', pinMode);
+        pinBtn.setAttribute('aria-pressed', String(pinMode));
+        pinBtn.textContent = pinMode ? 'Done adding pins' : 'Add pins';
+      }
+      pinBtn.onclick = () => {
+        if (autopilot || starting || stopping || finishing) return;
+        setPinMode(!pinMode);
+        status.textContent = pinMode
+          ? 'Pin mode ON: click the map to add stops. Press Escape or Done adding pins to finish.'
+          : 'Pin mode OFF. Your route pins are saved.';
+      };
+      map.on('click', event => {
+        if (pinMode || event.originalEvent?.shiftKey) {
+          if (autopilot || starting || stopping || finishing || waypoints.length >= 100) {
+            status.textContent = 'Cannot add pins during a route or transition (maximum 100 pins).';
+            return;
+          }
+          if (!addPin(event.latlng)) return;
+          rememberDraft();
+          status.textContent = 'Pin ' + waypoints.length + ' added. ' +
+            (pinMode ? 'Click again to add another; use Done adding pins to finish.' : 'Use Add pins to add more.');
+        } else if (!running && !starting) {
+          lat = event.latlng.lat; lon = event.latlng.lng;
+          position(); renderRoute(); rememberDraft();
+          status.textContent = 'Starting coordinate selected.';
+        }
+      });
+      byId('center').onclick = () => map.setView([lat, lon], map.getZoom());
+      byId('preset').onchange = e => {
+        byId('speed').value = e.target.value;
+        updateSpeed();
+      };
+      function updateSpeed() {
+        speedKmh = Number(byId('speed').value);
+        byId('speedValue').textContent = speedKmh.toFixed(0);
+        renderRoute(); rememberDraft();
+      }
+      byId('speed').oninput = updateSpeed;
+      async function api(path, data) {
+        const options = data === undefined ? {} : {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(data)
+        };
+        const response = await fetch(path, options);
+        const body = await response.json();
+        if (!response.ok) throw Error(body.error || 'Request failed');
+        return body;
+      }
+      function controls() {
+        if (botRunning) {
+          for (const el of [startBtn, pauseBtn, followBtn, pinBtn, clearBtn, undoBtn, saveRouteBtn,
+                            loadRouteBtn, savedRoutes, byId('speed'), byId('preset'), autoStop]) el.disabled = true;
+          stopBtn.disabled = !running || stopping;
+          byId('botStart').disabled = true; byId('botStop').disabled = false; byId('botMode').disabled = true;
+          if (pinMode) setPinMode(false);
+          renderRoute();
+          return;
+        }
+        byId('botStart').disabled = starting || stopping || autopilot || finishing;
+        byId('botStop').disabled = true; byId('botMode').disabled = false;
+        startBtn.disabled = running || starting || stopping;
+        stopBtn.disabled = !running || starting || stopping || finishing;
+        pauseBtn.disabled = !running || starting || stopping || finishing;
+        pauseBtn.textContent = paused ? 'Resume' : 'Pause';
+        followBtn.disabled = starting || stopping || finishing || (!autopilot && !waypoints.length);
+        pinBtn.disabled = autopilot || starting || stopping || finishing;
+        if (autopilot && pinMode) setPinMode(false);
+        clearBtn.disabled = !editableRoute() || !waypoints.length;
+        undoBtn.disabled = !editableRoute() || !waypoints.length;
+        saveRouteBtn.disabled = !editableRoute() || !waypoints.length;
+        savedRoutes.disabled = !editableRoute() || running;
+        loadRouteBtn.disabled = !editableRoute() || running || !savedRoutes.value;
+        autoStop.disabled = autopilot;
+        byId('speed').disabled = autopilot;
+        byId('preset').disabled = autopilot;
+        renderRoute();
+      }
+      async function startSession() {
+        if (running) return true;
+        if (starting) return false;
+        starting = true; controls();
+        status.textContent = 'Starting GeoShim on iPhone…';
+        try {
+          await api('/api/start', { lat, lon });
+          running = true; paused = false; dirty = true; lastSend = 0;
+          status.textContent = 'Active. Hold WASD or follow pins.';
+          return true;
+        } catch (e) {
+          status.textContent = 'Start failed: ' + e.message;
+          return false;
+        } finally {
+          starting = false; controls();
+        }
+      }
+      startBtn.onclick = () => { void startSession(); };
+      async function stopSession() {
+        if (!running || stopping) return;
+        stopping = true; keys.clear(); controls();
+        status.textContent = 'Closing Cheapshot, verifying exit, then restoring real GPS…';
+        try {
+          if (inFlight) await inFlight.catch(() => {});
+          await api('/api/stop', {}); // POST, not GET. Game exits BEFORE spoof stops.
+          running = false; autopilot = false; paused = false;
+          dirty = false; heading = -1; wasMoving = false;
+          status.textContent = 'Cheapshot closed; spoofing disabled. The map shows the last simulated point.';
+          position();
+        } catch (e) {
+          status.textContent = 'Stop failed (GPS spoofing retained): ' + e.message;
+          running = true;
+        } finally {
+          stopping = false; controls();
+        }
+      }
+      stopBtn.onclick = () => { void stopSession(); };
+      pauseBtn.onclick = async () => {
+        if (autopilot) {
+          try {
+            const action = paused ? 'resume' : 'pause';
+            const result = await api('/api/route/' + action, {});
+            paused = result.route.state === 'paused';
+            status.textContent = result.route.message;
+          } catch (e) {
+            status.textContent = 'Route pause failed: ' + e.message;
+          }
+        } else {
+          paused = !paused;
+          keys.clear(); dirty = true;
+          status.textContent = paused ? 'Paused at current coordinate.' : 'Resumed.';
+        }
+        controls();
+      };
+      clearBtn.onclick = () => {
+        if (!editableRoute()) return;
+        clearPins(); rememberDraft();
+        status.textContent = 'Pins cleared.';
+      };
+      followBtn.onclick = async () => {
+        if (autopilot) {
+          try {
+            const result = await api('/api/route/cancel', {});
+            autopilot = false; paused = false;
+            lat = result.route.lat; lon = result.route.lon;
+            dirty = false; heading = -1; position();
+            status.textContent = result.route.message;
+            controls();
+          } catch (e) {
+            status.textContent = 'Cancel failed: ' + e.message;
+          }
+          return;
+        }
+        if (!waypoints.length) return;
+        setPinMode(false);
+        if (!await startSession()) return;
+        if (inFlight) await inFlight.catch(() => {});
+        try {
+          const result = await api('/api/route/start', {
+            lat, lon,
+            points: waypoints.map(p => ({ lat: p.lat, lon: p.lon })),
+            speedKmh, stopOnFinish: autoStop.checked
+          });
+          autopilot = true; paused = false; keys.clear(); dirty = false; routeIndex = 0;
+          status.textContent = result.route.message;
+          controls();
+        } catch (e) {
+          status.textContent = 'Route start failed: ' + e.message;
+        }
+      };
+      document.addEventListener('keydown', e => {
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' &&
+            !/INPUT|SELECT|TEXTAREA/.test(e.target.tagName) && editableRoute()) {
+          e.preventDefault();
+          undoBtn.click();
+          return;
+        }
+        if (e.key === 'Escape' && pinMode) {
+          setPinMode(false);
+          status.textContent = 'Pin mode OFF. Your route pins are saved.';
+          return;
+        }
+        if (e.repeat || e.ctrlKey || e.metaKey || /INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return;
+        const k = e.key.toLowerCase();
+        if ('wasd'.includes(k) && k.length === 1) {
+          if (!autopilot && !botRunning) keys.add(k);
+          e.preventDefault();
+        }
+      });
+      document.addEventListener('keyup', e => { keys.delete(e.key.toLowerCase()); });
+      window.addEventListener('blur', () => { keys.clear(); dirty = true; });
+      function sendFix(speedMps) {
+        if (inFlight) return;
+        const payload = { lat, lon, speed: speedMps, course: speedMps ? heading : -1 };
+        inFlight = api('/api/move', payload)
+          .then(() => {
+            if (!autopilot && !stopping) status.textContent =
+              speedMps ? 'Moving. Location updated.' : 'Active. Standing still.';
+          })
+          .catch(e => {
+            if (!stopping) {
+              status.textContent = 'Update failed: ' + e.message;
+              paused = true; controls();
+            }
+          })
+          .finally(() => { inFlight = null; });
+      }
+      function animate(now) {
+        const dt = lastFrame ? Math.min((now - lastFrame) / 1000, 0.1) : 0;
+        lastFrame = now;
+        let east = 0, north = 0;
+        if (running && !paused && !autopilot && !stopping && !botRunning) {
+          north = (keys.has('w') ? 1 : 0) - (keys.has('s') ? 1 : 0);
+          east = (keys.has('d') ? 1 : 0) - (keys.has('a') ? 1 : 0);
+        }
+        const magnitude = Math.hypot(east, north);
+        const moving = magnitude > 0;
+        if (moving && dt > 0) {
+          east /= magnitude; north /= magnitude;
+          const travelled = (speedKmh / 3.6) * dt;
+          lat = Math.max(-89.9, Math.min(89.9, lat + north * travelled / 111132));
+          lon += east * travelled / (111320 * Math.cos(rad(lat)));
+          lon = ((lon + 180) % 360 + 360) % 360 - 180;
+          heading = (Math.atan2(east, north) * 180 / Math.PI + 360) % 360;
+          dirty = true; position(); renderRoute();
+        } else if (wasMoving && !autopilot) {
+          heading = -1; dirty = true; position();
+        }
+        wasMoving = moving;
+        for (const k of 'wasd') byId('key' + k).classList.toggle('on', keys.has(k));
+        if (running && !autopilot && !botRunning && !stopping && dirty && !inFlight && now - lastSend >= 950) {
+          lastSend = now; dirty = false;
+          sendFix(moving ? speedKmh / 3.6 : 0);
+        }
+        requestAnimationFrame(animate);
+      }
+      let lastRouteStatus = '';
+      async function pollRoute() {
+        try {
+          const data = await api('/api/route/status');
+          const r = data.route;
+          if (!r || r.state === 'idle') return;
+          const active = r.state === 'running' || r.state === 'paused' || r.state === 'finishing';
+          const changed = r.state !== lastRouteStatus;
+          lastRouteStatus = r.state;
+          if (!autopilot && !active && !changed) return;
+          botRoute = active && r.source === 'bot' ? { points: r.points, index: r.index } : null;
+          if (active && !autopilot && r.source !== 'bot' && Array.isArray(r.points)) {
+            // An active route on the backend overrides a stale browser draft.
+            clearPins();
+            for (const p of r.points) addPin(p);
+          }
+          if (active || autopilot || changed) {
+            lat = r.lat; lon = r.lon; routeIndex = r.index;
+            running = Boolean(r.spoofEnabled);
+            autopilot = active;
+            finishing = r.state === 'finishing';
+            paused = r.state === 'paused' || finishing;
+            heading = -1;
+            dirty = false;
+            position(); controls();
+            if (changed || r.state !== 'running') status.textContent = r.message || r.state;
+          }
+        } catch (e) {
+          if (autopilot) status.textContent = 'Autopilot status unavailable: ' + e.message;
+        }
+      }
+      // ---- Bots --------------------------------------------------------------------------
+      let lastBotLine = '';
+      async function pollBot() {
+        try {
+          const b = await api('/api/bot/status');
+          const was = botRunning;
+          botRunning = b.running;
+          const log = byId('botLog');
+          log.hidden = !b.log.length;
+          const text = b.log.join('\n');
+          if (text !== lastBotLine) {
+            lastBotLine = text;
+            const atEnd = log.scrollTop + log.clientHeight >= log.scrollHeight - 20;
+            log.textContent = text;
+            if (atEnd) log.scrollTop = log.scrollHeight;
+          }
+          byId('botState').textContent = b.running
+            ? 'Running: ' + byId('botMode').querySelector('option[value="' + b.mode + '"]')?.textContent +
+              ' · since ' + new Date(b.startedAt).toLocaleTimeString()
+            : 'No bot running.';
+          byId('botState').classList.toggle('on', b.running);
+          if (b.running) {
+            byId('botMode').value = b.mode;
+            keys.clear();
+            if (!autopilot && b.position) {   // standing still (upgrading): show the real position
+              lat = b.position.lat; lon = b.position.lon; heading = -1; position();
+            }
+            if (b.enabled) running = true;
+          }
+          if (was && !b.running) { botRoute = null; await syncPosition(); }
+          if (was !== b.running) controls();
+        } catch { /* backend unavailable: shown in the header */ }
+      }
+      byId('botStart').onclick = async () => {
+        try {
+          await api('/api/bot/start', { mode: byId('botMode').value });
+          setPinMode(false); await pollBot();
+        } catch (e) { status.textContent = 'Bot start failed: ' + e.message; }
+      };
+      byId('botStop').onclick = async () => {
+        byId('botStop').disabled = true;
+        byId('botState').textContent = 'Stopping bot…';
+        try { await api('/api/bot/stop', {}); } catch (e) { status.textContent = 'Bot stop failed: ' + e.message; }
+        await pollBot();
+      };
+      // Where the phone really is. If GeoShim is already on, adopt that point so Start/WASD
+      // continue from it instead of jumping to an old browser draft.
+      async function syncPosition() {
+        try {
+          const st = (await api('/api/status')).status;
+          if (st.enabled && st.has_coordinate) {
+            lat = st.latitude; lon = st.longitude; running = true; heading = -1;
+            position(); map.setView([lat, lon], map.getZoom()); controls();
+            status.textContent = 'GeoShim is on: continuing from the phone\'s current position.';
+          }
+        } catch { /* phone unreachable for now */ }
+      }
+
+      refreshSavedRoutes();
+      restoreDraft();
+      position(); controls(); requestAnimationFrame(animate);
+      void syncPosition();
+      setInterval(() => { void pollBot(); }, 2000);
+      void pollBot();
+      setInterval(() => { void pollRoute(); }, 900);
+      void pollRoute();
+      api('/api/health').then(data => {
+        byId('connection').textContent = data.dryRun ? 'DRY RUN · no iPhone' :
+          data.configured ? 'SSH configured' : 'SSH not configured';
+      }).catch(() => { byId('connection').textContent = 'Backend unavailable'; });
+    })();
+  </script>
+</body>
+</html>

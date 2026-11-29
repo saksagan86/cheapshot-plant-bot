@@ -14,9 +14,11 @@ Usage:  python3 farm.py [--mode auto|empty|upgrade]   (Ctrl+C stops; the player 
 """
 import argparse
 import asyncio
+import json
 import math
 import os
 import time
+import urllib.request
 
 import geo
 import screen
@@ -132,6 +134,42 @@ class World:
         return mode, best
 
 
+CONTROLLER = None  # URL of the web panel (panel/server.mjs) when started from it
+
+
+def _panel(path, data=None):
+    """Call the web panel's API (as the bot: it may walk while manual control is locked)."""
+    req = urllib.request.Request(CONTROLLER + path, method="POST" if data is not None else "GET",
+                                 data=None if data is None else json.dumps(data).encode(),
+                                 headers={"Content-Type": "application/json", "X-Plant-Bot": "1"})
+    try:
+        with urllib.request.urlopen(req, timeout=15) as r:
+            return json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        raise RuntimeError(f"panel {path}: {json.loads(e.read()).get('error', e.code)}") from None
+
+
+async def walk_via_panel(start, points):
+    """Hand the road route to the web panel, which steps GeoShim (and shows it on its map)."""
+    await asyncio.to_thread(_panel, "/api/route/start", {
+        "lat": start[0], "lon": start[1], "points": [{"lat": a, "lon": b} for a, b in points],
+        "speedKmh": geo.WALK_KMH, "stopOnFinish": False})
+    try:
+        while True:
+            await asyncio.sleep(1.0)
+            r = (await asyncio.to_thread(_panel, "/api/route/status"))["route"]
+            if r["state"] == "completed":
+                return r["lat"], r["lon"]
+            if r["state"] in ("error", "cancelled", "idle"):
+                raise RuntimeError(f"walk ended: {r.get('message') or r['state']}")
+    except (asyncio.CancelledError, KeyboardInterrupt):
+        try:  # stop walking where the player is
+            await asyncio.to_thread(_panel, "/api/route/cancel", {})
+        except Exception:
+            pass
+        raise
+
+
 async def walk(dev, graph, start, goal, dry_run):
     points = graph.route(start, goal)
     if not points:
@@ -141,6 +179,8 @@ async def walk(dev, graph, start, goal, dry_run):
     log(f"walking {length:.0f} m on roads (~{length / (geo.WALK_KMH / 3.6) / 60:.1f} min at {geo.WALK_KMH:.0f} km/h)")
     if dry_run:
         return start
+    if CONTROLLER:
+        return await walk_via_panel(start, points)
     w = geo.Walker(start, points)
     speed = geo.WALK_KMH / 3.6
     last = time.monotonic()
@@ -297,7 +337,10 @@ if __name__ == "__main__":
     ap.add_argument("--mode", choices=("auto", "empty", "upgrade"), default="auto",
                     help="auto: empty spots first, then low-level plants (default)")
     ap.add_argument("--dry-run", action="store_true", help="read and plan only, move/touch nothing")
+    ap.add_argument("--controller", help="web panel URL; walking then goes through it (set by the panel)")
+    args = ap.parse_args()
+    CONTROLLER = args.controller.rstrip("/") if args.controller else None
     try:
-        asyncio.run(main(ap.parse_args()))
+        asyncio.run(main(args))
     except KeyboardInterrupt:
         pass

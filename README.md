@@ -1,5 +1,20 @@
 # Cheap Shot plant bot
 
+## Control panel (`panel/`): one place for all location changes
+
+Double-click `panel/run_panel.command` (or `node panel/server.mjs` with the settings in that
+file), then open http://127.0.0.1:8766. The page is GeoShim's map controller (WASD, pins,
+autopilot) with a **Bots** card: pick a mode, **Start bot** / **Stop bot**, and see its log.
+
+- A bot started there walks through the panel's own route system, so the map shows where it
+  goes; while it stands still (upgrading) the map follows the phone's real position.
+- While a bot runs, WASD, pins and Start are locked, so nothing else moves the player.
+- On opening, the page takes over the phone's current GeoShim position, so Start/WASD carry
+  on from there instead of jumping to an old point.
+
+The panel code comes from GeoShim's controller and stays under its license (AGPLv3,
+`panel/LICENSE`).
+
 ## `farm.py`: plant, upgrade, walk to the next empty spot, repeat
 
 1. Reads the map: finds the player, the build ring (~150 m) and every building on screen.
