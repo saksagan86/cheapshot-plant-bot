@@ -88,6 +88,8 @@ class World:
         """Estimated buildings in a ring centred at (e, n); unknown areas count as half full."""
         frac = self._seen_fraction(e, n)
         count = sum((o[0] - e) ** 2 + (o[1] - n) ** 2 <= RING_M ** 2 for o in self.objects)
+        # zoomed out, neighbouring buildings can merge into one object; plants are counted apart
+        count = max(count, self.plants_in(e, n))
         if frac < 0.25:
             return UNKNOWN_CROWDING
         return count / frac
@@ -288,8 +290,9 @@ async def main(args):
                 img = await screen_on_map(dev)
                 world.add_view(pos, img)
                 v = screen.view(img)
-                here = len(v.in_ring(screen.objects(img, v), 0))
-                log(f"here: {here} buildings, {len(v.in_ring(screen.plants(img, v), 0))} low-level plants in the ring")
+                plants_here = len(v.in_ring(screen.plants(img, v), 0))
+                here = max(len(v.in_ring(screen.objects(img, v), 0)), plants_here)
+                log(f"here: {here} buildings, {plants_here} low-level plants in the ring")
                 # Empty spots come first: in a full spot don't stop to build/upgrade when the mode
                 # is "empty", or (auto) when an empty spot is reachable nearby.
                 skip = False
