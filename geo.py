@@ -164,8 +164,10 @@ class Cruise:
     """Cycling-like speed: keep one speed for 20-60 s, then ease (<= 0.5 km/h per second) to a
     new random speed in the range and keep that one."""
 
-    def __init__(self, lo=WALK_KMH_RANGE[0], hi=WALK_KMH_RANGE[1], rng=random):
-        self.lo, self.hi, self.rng = lo, hi, rng
+    def __init__(self, lo=None, hi=None, rng=random):
+        self.lo = WALK_KMH_RANGE[0] if lo is None else lo   # read at use: farm.py may change the range
+        self.hi = WALK_KMH_RANGE[1] if hi is None else hi
+        self.rng = rng
         self.kmh = rng.uniform(lo, hi)
         self.target = self.kmh
         self.hold = rng.uniform(20, 60)

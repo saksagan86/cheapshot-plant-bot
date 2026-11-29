@@ -220,7 +220,7 @@ function routeSnapshot() {
 }
 
 // ---- Bot manager: one bot at a time, started and stopped from the page ----------------------
-const bot = { child: null, mode: null, startedAt: null, log: [], position: null, enabled: null };
+const bot = { child: null, mode: null, startedAt: null, log: [], position: null, enabled: null, speedRange: null };
 function botLog(line) {
   for (const l of String(line).split(/\r?\n/)) {
     if (!l.trim() || l.startsWith('objc[')) continue;
@@ -229,11 +229,18 @@ function botLog(line) {
   if (bot.log.length > 200) bot.log.splice(0, bot.log.length - 200);
 }
 function botRunning() { return Boolean(bot.child); }
-function startBot(mode) {
+function startBot(mode, speedRange) {
   if (botRunning()) throw Error('A bot is already running; stop it first');
   if (!BOT_MODES[mode]) throw Error('Unknown bot mode');
   if (activeRoute()) throw Error('Cancel the active route first');
   const args = ['-u', 'farm.py', '--mode', BOT_MODES[mode], '--controller', 'http://' + HOST + ':' + PORT];
+  bot.speedRange = null;
+  if (Array.isArray(speedRange)) {
+    const [lo, hi] = speedRange;
+    numeric(lo, 1, 60, 'bot speed'); numeric(hi, lo, 60, 'bot speed');
+    args.push('--speed-min', String(lo), '--speed-max', String(hi));
+    bot.speedRange = [lo, hi];
+  }
   const child = spawn(BOT_PYTHON, args, { cwd: FARM_DIR, shell: false, windowsHide: true });
   bot.child = child; bot.mode = mode; bot.startedAt = Date.now(); bot.log = [];
   botLog('started ' + mode + ' (' + BOT_PYTHON + ' ' + args.join(' ') + ')');
@@ -381,13 +388,13 @@ http.createServer(async (req, res) => {
     if (req.method === 'GET' && path === '/api/bot/status') {
       return respond(res, 200, {
         running: botRunning(), mode: bot.mode, startedAt: bot.startedAt,
-        position: bot.position, enabled: bot.enabled, log: bot.log.slice(-40),
+        position: bot.position, enabled: bot.enabled, log: bot.log.slice(-40), speedRange: bot.speedRange,
         modes: Object.keys(BOT_MODES)
       });
     }
     if (req.method === 'POST' && path === '/api/bot/start') {
       const body = await jsonBody(req);
-      startBot(body.mode);
+      startBot(body.mode, body.speedRange);
       return respond(res, 200, { ok: true });
     }
     if (req.method === 'POST' && path === '/api/bot/stop') {

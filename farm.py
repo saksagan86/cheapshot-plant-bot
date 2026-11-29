@@ -424,7 +424,12 @@ if __name__ == "__main__":
                     help="auto: empty spots first, then low-level plants (default)")
     ap.add_argument("--dry-run", action="store_true", help="read and plan only, move/touch nothing")
     ap.add_argument("--controller", help="web panel URL; walking then goes through it (set by the panel)")
+    ap.add_argument("--speed-min", type=float, help="walking speed range, km/h (default 17)")
+    ap.add_argument("--speed-max", type=float, help="walking speed range, km/h (default 23)")
     args = ap.parse_args()
+    if args.speed_min and args.speed_max and 1 <= args.speed_min <= args.speed_max <= 60:
+        geo.WALK_KMH_RANGE = (args.speed_min, args.speed_max)
+        geo.WALK_KMH = (args.speed_min + args.speed_max) / 2
     CONTROLLER = args.controller.rstrip("/") if args.controller else None
     try:
         asyncio.run(main(args))

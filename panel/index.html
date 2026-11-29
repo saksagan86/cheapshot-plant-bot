@@ -5,181 +5,178 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Cheapshot Control Panel</title>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=VT323&display=swap">
   <style>
-    :root {
-      --bg: #050b07; --panel: #08140d; --line: #1d4a30; --line-hi: #2f7a4d;
-      --fg: #8dffb9; --dim: #4f9a6f; --faint: #2b5a40; --amber: #ffbf4d; --red: #ff5f5f; --cyan: #5ff4ff;
-      --glow: 0 0 6px rgba(141, 255, 185, .35);
-      color-scheme: dark; background: var(--bg); color: var(--fg);
-      font: 13px/1.5 "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace;
-    }
+    :root { color-scheme: light; --face: #c0c0c0; --hi: #ffffff; --lo: #808080; --dk: #404040; --navy: #000080;
+            font: 12px/1.45 Tahoma, Verdana, "Segoe UI", sans-serif; color: #000; background: var(--face); }
     * { box-sizing: border-box; }
-    body { margin: 0; height: 100vh; overflow: hidden; display: flex; flex-direction: column; background: var(--bg); }
-    header { padding: 8px 18px; display: flex; align-items: center; justify-content: space-between;
-             border-bottom: 1px solid var(--line); background: linear-gradient(#0a1a10, var(--bg)); }
-    h1 { font: 30px/1 VT323, monospace; margin: 0; letter-spacing: 2px; text-shadow: var(--glow); }
-    h1 .cursor { display: inline-block; width: .55em; animation: blink 1s steps(1) infinite; }
-    @keyframes blink { 50% { opacity: 0; } }
-    .tag { border: 1px solid var(--line-hi); padding: 3px 10px; font-size: 12px; color: var(--fg); text-transform: uppercase; letter-spacing: 1px; }
-    .tag::before { content: '['; color: var(--dim); margin-right: 4px; } .tag::after { content: ']'; color: var(--dim); margin-left: 4px; }
-    main { display: grid; grid-template-columns: minmax(350px, 1fr) 360px; flex: 1; min-height: 0; }
-    #map { width: 100%; height: 100%; min-height: 0; background: #0c120e; }
-    #map .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(.9) contrast(.9) saturate(.5); }
-    aside { padding: 12px; border-left: 1px solid var(--line); background: var(--bg); overflow-y: auto; min-height: 0; position: relative;
-            background-image: repeating-linear-gradient(0deg, rgba(141,255,185,.025) 0 1px, transparent 1px 3px); }
-    aside::-webkit-scrollbar { width: 8px; } aside::-webkit-scrollbar-thumb { background: var(--line); }
-    .panel { border: 1px solid var(--line); background: var(--panel); padding: 11px 13px 12px; margin-bottom: 10px; }
-    h2 { font: 22px/1 VT323, monospace; margin: 0 0 10px; letter-spacing: 2px; text-transform: uppercase; color: var(--fg); text-shadow: var(--glow); }
-    h2::before { content: '[ '; color: var(--dim); } h2::after { content: ' ]'; color: var(--dim); }
-    details.fold > summary { cursor: pointer; list-style: none; display: flex; align-items: center; justify-content: space-between; }
-    details.fold > summary::-webkit-details-marker { display: none; }
-    details.fold > summary::after { content: '+'; color: var(--dim); font: 22px/1 VT323, monospace; }
-    details.fold[open] > summary::after { content: '−'; }
-    details.fold > summary h2 { margin: 0; }
-    details.fold[open] > summary { margin-bottom: 10px; }
-    details.fold > summary:hover h2 { color: #c8ffdc; }
-    label { display: block; color: var(--dim); font-size: 12px; margin-bottom: 6px; text-transform: uppercase; letter-spacing: 1px; }
-    button, select, input[type=text] { background: transparent; color: var(--fg); border: 1px solid var(--line-hi); padding: 8px 10px; border-radius: 0; font: inherit; }
-    button { cursor: pointer; text-transform: uppercase; letter-spacing: 1px; font-weight: 600; transition: background .12s, color .12s, box-shadow .12s; }
-    button:hover:not(:disabled) { background: var(--fg); color: var(--bg); box-shadow: var(--glow); }
-    button:disabled { opacity: .35; cursor: not-allowed; }
-    button.primary { border-color: var(--fg); color: var(--fg); box-shadow: inset 0 0 0 1px rgba(141,255,185,.25); }
-    button.danger { border-color: var(--red); color: var(--red); }
-    button.danger:hover:not(:disabled) { background: var(--red); color: var(--bg); box-shadow: 0 0 6px rgba(255,95,95,.4); }
-    select { width: 100%; margin-bottom: 10px; background: #061009; }
-    select:focus, input[type=text]:focus, button:focus-visible { outline: 1px solid var(--cyan); outline-offset: 1px; }
-    input[type=text] { width: 100%; margin-bottom: 10px; background: #061009; }
-    .actions { display: flex; gap: 6px; flex-wrap: wrap; }
+    body { margin: 0; height: 100vh; overflow: hidden; background: var(--face); }
+    main { display: grid; grid-template-columns: minmax(350px, 1fr) 360px; height: 100vh; }
+    #map { width: 100%; height: 100%; min-height: 0; background: #e5e3df; }
+    .win { display: flex; flex-direction: column; min-height: 0; background: var(--face); border-left: 2px solid var(--dk);
+           box-shadow: inset 1px 1px var(--hi), inset -1px -1px var(--lo); }
+    .titlebar { background: var(--navy); color: #fff; font-weight: bold; padding: 3px 6px; display: flex; align-items: center; gap: 6px; }
+    .titlebar .dot { width: 10px; height: 10px; background: #fff; border: 1px solid #000; }
+    .tabs { display: flex; gap: 2px; padding: 8px 8px 0; }
+    .tab { background: var(--face); border: 1px solid; border-color: var(--hi) var(--dk) transparent var(--hi); padding: 4px 12px 3px;
+           font: inherit; cursor: pointer; position: relative; top: 1px; }
+    .tab[aria-selected="true"] { padding-top: 6px; margin-top: -2px; z-index: 1; border-bottom: 1px solid var(--face); }
+    .pages { flex: 1; min-height: 0; overflow-y: auto; margin: 0 8px; border: 1px solid; border-color: var(--hi) var(--dk) var(--dk) var(--hi); padding: 10px; }
+    .page[hidden] { display: none; }
+    fieldset { border: 1px solid var(--lo); box-shadow: 1px 1px var(--hi); margin: 0 0 10px; padding: 6px 8px 8px; }
+    legend { padding: 0 4px; }
+    label { display: block; margin: 4px 0 3px; }
+    button, select, input[type=text] { font: inherit; color: #000; border-radius: 0; }
+    button { background: var(--face); border: 2px solid; border-color: var(--hi) var(--dk) var(--dk) var(--hi); padding: 3px 10px; min-height: 24px; cursor: pointer; }
+    button:active:not(:disabled), button[aria-pressed="true"] { border-color: var(--dk) var(--hi) var(--hi) var(--dk); padding: 4px 9px 2px 11px; }
+    button:disabled { color: var(--lo); text-shadow: 1px 1px var(--hi); cursor: default; }
+    button:focus-visible { outline: 1px dotted #000; outline-offset: -5px; }
+    button.primary { font-weight: bold; }
+    select, input[type=text] { background: #fff; border: 2px solid; border-color: var(--lo) var(--hi) var(--hi) var(--lo); padding: 2px 4px; width: 100%; margin-bottom: 6px; }
+    input[type=range] { width: 100%; }
+    .actions { display: flex; gap: 6px; flex-wrap: wrap; margin: 4px 0; }
     .actions button { flex: 1; }
-    input[type=range] { width: 100%; accent-color: var(--fg); }
-    .small { font-size: 12px; color: var(--dim); line-height: 1.55; }
-    .coordinates { color: var(--cyan); font-size: 13px; overflow-wrap: anywhere; }
-    .keys { display: grid; grid-template-columns: repeat(3, 42px); grid-template-rows: repeat(2, 38px); justify-content: center; gap: 5px; margin: 12px auto; }
-    kbd { display: grid; place-items: center; background: transparent; color: var(--fg); border: 1px solid var(--line-hi); font: 24px/1 VT323, monospace; }
-    kbd.on { background: var(--fg); color: var(--bg); box-shadow: var(--glow); }
-    #status { white-space: pre-wrap; min-height: 32px; color: var(--fg); }
-    #status::before { content: '> '; color: var(--dim); }
-    .route-list { list-style: none; padding: 0; margin: 10px 0; max-height: 160px; overflow-y: auto; }
-    .route-list li { display: flex; align-items: center; gap: 8px; font-size: 12px; padding: 6px 0; border-bottom: 1px dashed var(--line); }
-    .route-list li.done { color: var(--dim); }
-    .route-list li.active { color: var(--amber); font-weight: 600; }
-    .route-list .point { flex: 1; }
-    .route-list button.remove-pin { flex: 0 0 auto; padding: 0 8px; }
-    .route-pin { display: grid; place-items: center; width: 24px; height: 24px; background: var(--bg); border: 2px solid var(--fg); color: var(--fg); font: 18px/1 VT323, monospace; box-shadow: var(--glow); }
-    .route-pin.reached { border-color: var(--dim); color: var(--dim); }
-    .hint { padding: 7px 9px; border-left: 2px solid var(--amber); background: rgba(255,191,77,.06); color: #d9c08a; }
-    .switch { display: flex; align-items: center; gap: 8px; }
-    .switch input { accent-color: var(--fg); }
-    .switch label { margin: 0; text-transform: none; letter-spacing: 0; }
-    .leaflet-container { font-family: "IBM Plex Mono", monospace; background: #0c120e; }
-    .leaflet-bar a { background: var(--panel); color: var(--fg); border-color: var(--line); }
-    .leaflet-bar a:hover { background: var(--fg); color: var(--bg); }
-    .leaflet-control-attribution { background: rgba(5,11,7,.75) !important; color: var(--dim) !important; }
-    .leaflet-control-attribution a { color: var(--fg) !important; }
-    .leaflet-tooltip { background: var(--panel); color: var(--fg); border: 1px solid var(--line-hi); font-family: "IBM Plex Mono", monospace; }
+    .small { font-size: 11px; color: #222; margin: 6px 0; }
+    .sunken { background: #fff; border: 2px solid; border-color: var(--lo) var(--hi) var(--hi) var(--lo); padding: 4px 6px; }
+    .speedbox { display: flex; align-items: baseline; justify-content: space-between; margin: 6px 0; }
+    .speedbox b { font-size: 18px; }
+    #botLog { font: 11px/1.4 "Lucida Console", Monaco, Consolas, monospace; height: 200px; overflow-y: auto; white-space: pre-wrap; margin: 6px 0 0; }
+    #botState { font-weight: bold; }
+    #botState.on { color: #006400; }
+    #status { white-space: pre-wrap; min-height: 32px; }
+    .coordinates { font-family: "Lucida Console", Monaco, monospace; overflow-wrap: anywhere; }
+    .keys { display: grid; grid-template-columns: repeat(3, 34px); grid-template-rows: repeat(2, 30px); justify-content: center; gap: 3px; margin: 8px auto; }
+    kbd { display: grid; place-items: center; background: var(--face); border: 2px solid; border-color: var(--hi) var(--dk) var(--dk) var(--hi); font: bold 13px Tahoma, sans-serif; }
+    kbd.on { border-color: var(--dk) var(--hi) var(--hi) var(--dk); background: #a8a8a8; }
+    .route-list { list-style: none; padding: 0; margin: 6px 0; max-height: 150px; overflow-y: auto; }
+    .route-list li { display: flex; align-items: center; gap: 6px; padding: 2px 4px; }
+    .route-list li.done { color: var(--lo); }
+    .route-list li.active { background: var(--navy); color: #fff; }
+    .route-list .point { flex: 1; font-family: "Lucida Console", monospace; font-size: 11px; }
+    .route-list button.remove-pin { min-height: 18px; padding: 0 5px; }
+    .route-pin { display: grid; place-items: center; width: 22px; height: 22px; background: var(--navy); border: 2px solid #fff; color: #fff; font: bold 11px Tahoma, sans-serif; }
+    .route-pin.reached { background: #006400; }
+    .hint { border-left: 3px solid var(--navy); padding-left: 6px; }
+    .switch { display: flex; align-items: center; gap: 6px; }
+    .switch label { margin: 0; }
+    .statusbar { display: flex; gap: 2px; padding: 4px 8px 6px; }
+    .statusbar span { flex: 1; border: 1px solid; border-color: var(--lo) var(--hi) var(--hi) var(--lo); padding: 1px 5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .leaflet-container { font: 12px Tahoma, Verdana, sans-serif; }
     #map.pin-mode, #map.pin-mode .leaflet-grab { cursor: crosshair !important; }
-    #pinMode[aria-pressed="true"] { background: var(--amber); color: var(--bg); border-color: var(--amber); }
-    a { color: var(--cyan); }
-    #botLog { font: 11.5px/1.5 "IBM Plex Mono", monospace; color: var(--fg); background: #020603; border: 1px solid var(--line);
-              padding: 8px; max-height: 230px; overflow-y: auto; white-space: pre-wrap; margin: 10px 0 0; text-shadow: 0 0 3px rgba(141,255,185,.25); }
-    #botLog::after { content: '█'; animation: blink 1s steps(1) infinite; }
-    #botState { color: var(--dim); }
-    #botState::before { content: '● '; color: var(--faint); }
-    #botState.on { color: var(--fg); }
-    #botState.on::before { color: var(--fg); text-shadow: var(--glow); animation: blink 1.4s steps(1) infinite; }
-    @media (max-width: 850px) { body { height: auto; overflow: auto; display: block; } main { grid-template-columns: 1fr; } #map { height: 60vh; } aside { border-left: 0; border-top: 1px solid var(--line); overflow: visible; } }
+    @media (max-width: 850px) { body { height: auto; overflow: auto; } main { grid-template-columns: 1fr; height: auto; } #map { height: 60vh; } .win { border-left: 0; } .pages { max-height: none; } }
   </style>
 </head>
 <body>
-  <header>
-    <h1>&gt; CHEAPSHOT//BOT_TERMINAL<span class="cursor">_</span></h1>
-    <span id="connection" class="tag">Checking connection…</span>
-  </header>
   <main>
     <div id="map" aria-label="Interactive map; click to choose a starting coordinate"></div>
-    <aside>
-      <section class="panel">
-        <h2>Bots</h2>
-        <label for="botMode">Mode</label>
-        <select id="botMode">
-          <option value="farm-auto">Farm – auto (empty spots first, then low-level plants)</option>
-          <option value="farm-empty">Farm – empty spots only</option>
-          <option value="farm-upgrade">Farm – upgrade low-level plants only</option>
-        </select>
-        <div class="actions">
-          <button class="primary" id="botStart">Start bot</button>
-          <button class="danger" id="botStop" disabled>Stop bot</button>
+    <div class="win">
+      <div class="titlebar"><span class="dot"></span>Cheapshot bot</div>
+      <div class="tabs" role="tablist">
+        <button class="tab" role="tab" data-tab="bot" aria-selected="true">Bot</button>
+        <button class="tab" role="tab" data-tab="manual" aria-selected="false">Manual</button>
+        <button class="tab" role="tab" data-tab="routes" aria-selected="false">Routes</button>
+        <button class="tab" role="tab" data-tab="info" aria-selected="false">Info</button>
+      </div>
+      <div class="pages">
+        <div class="page" id="page-bot">
+          <fieldset><legend>Bot</legend>
+            <label for="botMode">Mode:</label>
+            <select id="botMode">
+              <option value="farm-auto">Farm – auto (empty spots first, then low-level plants)</option>
+              <option value="farm-empty">Farm – empty spots only</option>
+              <option value="farm-upgrade">Farm – upgrade low-level plants only</option>
+            </select>
+            <label for="botSpeed">Bot speed:</label>
+            <select id="botSpeed">
+              <option value="4-6">Walking bot — 4–6 km/h</option>
+              <option value="8-12">Running bot — 8–12 km/h</option>
+              <option value="17-23" selected>Cycling bot — 17–23 km/h</option>
+              <option value="22-28">Fast cycling bot — 22–28 km/h</option>
+            </select>
+            <div class="actions">
+              <button class="primary" id="botStart">Start bot</button>
+              <button id="botStop" disabled>Stop bot</button>
+            </div>
+            <p class="small" id="botState">No bot running.</p>
+          </fieldset>
+          <fieldset><legend>Speed</legend>
+            <div class="speedbox sunken"><span id="liveNote">standing</span><b><span id="liveSpeed">0.0</span> km/h</b></div>
+          </fieldset>
+          <fieldset><legend>Log</legend>
+            <pre id="botLog" class="sunken"></pre>
+          </fieldset>
+          <p class="small">While a bot runs it does all the moving (on roads, through this page): WASD, pins and Start are locked. Stop bot leaves the player standing where it is.</p>
         </div>
-        <p class="small" id="botState">No bot running.</p>
-        <p class="small">While a bot runs it does all the moving (on roads, through this page): WASD, pins and Start are locked. Stop bot leaves the player standing where it is.</p>
-        <pre id="botLog" hidden></pre>
-      </section>
-      <section class="panel">
-        <h2>Session</h2>
-        <div class="actions">
-          <button class="primary" id="start">Start</button>
-          <button id="pause" disabled>Pause</button>
-          <button class="danger" id="stop" disabled>Stop</button>
+        <div class="page" id="page-manual" hidden>
+          <fieldset><legend>Session</legend>
+            <div class="actions">
+              <button class="primary" id="start">Start</button>
+              <button id="pause" disabled>Pause</button>
+              <button id="stop" disabled>Stop</button>
+            </div>
+            <p id="status" class="small">Idle</p>
+            <p class="small">Click the map to pick a start point, then Start. Stop first closes Cheapshot, then restores real GPS.</p>
+          </fieldset>
+          <fieldset><legend>Motion</legend>
+            <label for="preset">Preset:</label>
+            <select id="preset">
+              <option value="5">Walking — 5 km/h</option>
+              <option value="10">Running — 10 km/h</option>
+              <option value="20">Cycling — 20 km/h</option>
+              <option value="60">Driving — 60 km/h</option>
+              <option value="120">Fast — 120 km/h</option>
+              <option value="200">Express — 200 km/h</option>
+              <option value="">Custom</option>
+            </select>
+            <label for="speed">Set speed: <strong id="speedValue">5</strong> km/h</label>
+            <input type="range" id="speed" min="1" max="300" step="1" value="5">
+            <div class="speedbox sunken"><span id="liveNote2">standing</span><b><span id="liveSpeed2">0.0</span> km/h</b></div>
+            <div class="keys" aria-label="WASD keyboard directions">
+              <span></span><kbd id="keyw">W</kbd><span></span>
+              <kbd id="keya">A</kbd><kbd id="keys">S</kbd><kbd id="keyd">D</kbd>
+            </div>
+            <p class="small">Hold W/A/S/D to move. About one GPS update per second reaches the phone.</p>
+          </fieldset>
         </div>
-        <p class="small">Click the map to select a starting point before starting. Start activates GeoShim once; subsequent movement uses live coordinate updates. Stop first closes Cheapshot, then restores GPS.</p>
-        <p id="status" class="small">Idle</p>
-      </section>
-      <section class="panel">
-        <h2>Motion</h2>
-        <label for="preset">Preset</label>
-        <select id="preset">
-          <option value="5">Walking — 5 km/h</option>
-          <option value="10">Running — 10 km/h</option>
-          <option value="20">Cycling — 20 km/h</option>
-          <option value="60">Driving — 60 km/h</option>
-          <option value="120">Fast — 120 km/h</option>
-          <option value="200">Express — 200 km/h</option>
-        </select>
-        <label for="speed">Speed: <strong id="speedValue">5.0</strong> km/h</label>
-        <input type="range" id="speed" min="1" max="300" step="1" value="5">
-        <div class="keys" aria-label="WASD keyboard directions">
-          <span></span><kbd id="keyw">W</kbd><span></span>
-          <kbd id="keya">A</kbd><kbd id="keys">S</kbd><kbd id="keyd">D</kbd>
+        <div class="page" id="page-routes" hidden>
+          <fieldset><legend>Autopilot route</legend>
+            <p class="small hint">Click Add pins, then click the map to place numbered stops. Shift+click also adds a pin.</p>
+            <div class="actions">
+              <button id="pinMode" aria-pressed="false">Add pins</button>
+              <button id="follow">Follow pins</button>
+            </div>
+            <div class="actions">
+              <button id="undoPin">Undo last</button>
+              <button id="clearRoute">Clear pins</button>
+            </div>
+            <ul id="routeList" class="route-list sunken" aria-live="polite"><li>No waypoints. Use Add pins, then click the map.</li></ul>
+            <p class="small" id="routeProgress">Route distance: 0 km</p>
+            <div class="switch">
+              <input id="autoStop" type="checkbox" checked>
+              <label for="autoStop">Close Cheapshot, then restore GPS at route end</label>
+            </div>
+          </fieldset>
+          <fieldset><legend>Saved routes</legend>
+            <label for="routeName">Route name:</label>
+            <input type="text" id="routeName" maxlength="60" placeholder="Monument tour" autocomplete="off">
+            <div class="actions">
+              <button id="saveRoute">Save route</button>
+              <button id="loadRoute">Load selected</button>
+            </div>
+            <select id="savedRoutes"><option value="">Select a saved route…</option></select>
+            <p class="small">Saved in this browser only.</p>
+          </fieldset>
         </div>
-        <p class="small">Hold W/A/S/D to move. Diagonal movement is normalized. Release keys to stop. The phone receives approximately one GPS update per second. Higher speeds may be rejected by some apps.</p>
-      </section>
-      <details class="panel fold">
-        <summary><h2>Autopilot route</h2></summary>
-        <p class="small hint">Click <strong>Add pins</strong>, then click the map to place numbered stops. Click <strong>Done adding pins</strong> when finished. Shift+click also adds a pin at any time.</p>
-        <div class="actions">
-          <button id="pinMode" aria-pressed="false">Add pins</button>
-          <button id="follow">Follow pins</button>
-          <button id="undoPin">Undo last</button>
-          <button id="clearRoute">Clear pins</button>
+        <div class="page" id="page-info" hidden>
+          <fieldset><legend>Position</legend>
+            <p class="coordinates sunken" id="coords">51.9225000, 4.4791700</p>
+            <p class="small" id="heading">Direction: stopped</p>
+            <button id="center">Center map</button>
+          </fieldset>
+          <p class="small"><a href="https://cheapshot.pro/map" target="_blank" rel="noopener noreferrer">Cheapshot Pro monument map</a> (separate community map).</p>
         </div>
-        <ul id="routeList" class="route-list" aria-live="polite"><li>No waypoints. Use Add pins, then click the map.</li></ul>
-        <label for="routeName">Route name</label>
-        <input type="text" id="routeName" maxlength="60" placeholder="e.g. Monument tour" autocomplete="off">
-        <div class="actions">
-          <button id="saveRoute">Save route</button>
-          <button id="loadRoute">Load selected</button>
-        </div>
-        <label for="savedRoutes">Saved routes (this browser)</label>
-        <select id="savedRoutes"><option value="">Select a saved route…</option></select>
-        <p class="small">Your named routes are saved locally in this browser, not on the iPhone. Loading a route does not activate GPS spoofing.</p>
-        <p class="small" id="routeProgress">Route distance: 0 km</p>
-        <div class="switch">
-          <input id="autoStop" type="checkbox" checked>
-          <label for="autoStop">Close Cheapshot, then restore GPS at route end</label>
-        </div>
-        <p class="small">With this checked, route completion force-closes Cheapshot, verifies it is gone, then restores real GPS. If closure fails, spoofing remains enabled. The Stop button follows the same safe order.</p>
-        <p class="small"><a href="https://cheapshot.pro/map" target="_blank" rel="noopener noreferrer">Open Cheapshot Pro monument map ↗</a> (a separate community map; sign-in may be required for monuments).</p>
-      </details>
-      <details class="panel fold">
-        <summary><h2>Coordinates</h2></summary>
-        <p class="coordinates" id="coords">51.9225000, 4.4791700</p>
-        <p class="small" id="heading">Direction: stopped</p>
-        <button id="center">Center map</button>
-        <p class="small">Local tool for development and controlled GPS testing. Games may reject or log simulated locations; successful delivery is not guaranteed.</p>
-      </details>
-    </aside>
+      </div>
+      <div class="statusbar"><span id="connection">Checking connection…</span><span id="botBar">Bot: off</span></div>
+    </div>
   </main>
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script>
@@ -252,10 +249,10 @@
         maxZoom: 19, attribution: '&copy; OpenStreetMap contributors', keepBuffer: 4
       }).addTo(map);
       const marker = L.circleMarker([lat, lon], {
-        radius: 9, color: '#050b07', weight: 3, fillColor: '#8dffb9', fillOpacity: 1
+        radius: 9, color: '#ffffff', weight: 3, fillColor: '#000080', fillOpacity: 1
       }).addTo(map);
       marker.bindTooltip('GeoShim position', { direction: 'top' });
-      const routeLine = L.polyline([], { color: '#ffbf4d', weight: 3, dashArray: '6,7' }).addTo(map);
+      const routeLine = L.polyline([], { color: '#000080', weight: 3, dashArray: '6,7' }).addTo(map);
       function distance(a, b) {
         const dLat = rad(b.lat - a.lat), dLon = rad(b.lon - a.lon);
         const f = Math.sin(dLat / 2) ** 2 +
@@ -494,14 +491,32 @@
       });
       byId('center').onclick = () => map.setView([lat, lon], map.getZoom());
       byId('preset').onchange = e => {
+        if (!e.target.value) return;          // "Custom": keep the slider as it is
         byId('speed').value = e.target.value;
         updateSpeed();
       };
       function updateSpeed() {
         speedKmh = Number(byId('speed').value);
         byId('speedValue').textContent = speedKmh.toFixed(0);
+        const match = [...byId('preset').options].find(o => Number(o.value) === speedKmh);
+        byId('preset').value = match ? match.value : '';
         renderRoute(); rememberDraft();
       }
+      // Live speed: what is being sent to the phone right now (bot walk, autopilot, WASD or none).
+      let routeMoving = false;
+      function showLive(kmh, note) {
+        for (const [s, n] of [['liveSpeed', 'liveNote'], ['liveSpeed2', 'liveNote2']]) {
+          byId(s).textContent = kmh.toFixed(1); byId(n).textContent = note;
+        }
+      }
+      // Tabs (the last one used is remembered in this browser)
+      function showTab(name) {
+        for (const t of document.querySelectorAll('.tab')) t.setAttribute('aria-selected', String(t.dataset.tab === name));
+        for (const p of document.querySelectorAll('.page')) p.hidden = p.id !== 'page-' + name;
+        try { localStorage.setItem('panel.tab', name); } catch { /* storage may be off */ }
+      }
+      for (const t of document.querySelectorAll('.tab')) t.onclick = () => showTab(t.dataset.tab);
+      try { const t = localStorage.getItem('panel.tab'); if (t && byId('page-' + t)) showTab(t); } catch { /* ignore */ }
       byId('speed').oninput = updateSpeed;
       async function api(path, data) {
         const options = data === undefined ? {} : {
@@ -518,13 +533,13 @@
           for (const el of [startBtn, pauseBtn, followBtn, pinBtn, clearBtn, undoBtn, saveRouteBtn,
                             loadRouteBtn, savedRoutes, byId('speed'), byId('preset'), autoStop]) el.disabled = true;
           stopBtn.disabled = !running || stopping;
-          byId('botStart').disabled = true; byId('botStop').disabled = false; byId('botMode').disabled = true;
+          byId('botStart').disabled = true; byId('botStop').disabled = false; byId('botMode').disabled = true; byId('botSpeed').disabled = true;
           if (pinMode) setPinMode(false);
           renderRoute();
           return;
         }
         byId('botStart').disabled = starting || stopping || autopilot || finishing;
-        byId('botStop').disabled = true; byId('botMode').disabled = false;
+        byId('botStop').disabled = true; byId('botMode').disabled = false; byId('botSpeed').disabled = false;
         startBtn.disabled = running || starting || stopping;
         stopBtn.disabled = !running || starting || stopping || finishing;
         pauseBtn.disabled = !running || starting || stopping || finishing;
@@ -691,6 +706,7 @@
           heading = -1; dirty = true; position();
         }
         wasMoving = moving;
+        if (!routeMoving) showLive(moving ? speedKmh : 0, moving ? 'WASD' : (botRunning ? 'bot standing (upgrading)' : 'standing'));
         for (const k of 'wasd') byId('key' + k).classList.toggle('on', keys.has(k));
         if (running && !autopilot && !botRunning && !stopping && dirty && !inFlight && now - lastSend >= 950) {
           lastSend = now; dirty = false;
@@ -703,6 +719,8 @@
         try {
           const data = await api('/api/route/status');
           const r = data.route;
+          routeMoving = Boolean(r && r.state === 'running');
+          if (routeMoving) showLive(r.speedKmh, r.source === 'bot' ? 'bot walking' : 'autopilot');
           if (!r || r.state === 'idle') return;
           const active = r.state === 'running' || r.state === 'paused' || r.state === 'finishing';
           const changed = r.state !== lastRouteStatus;
@@ -750,6 +768,8 @@
               ' · since ' + new Date(b.startedAt).toLocaleTimeString()
             : 'No bot running.';
           byId('botState').classList.toggle('on', b.running);
+          byId('botBar').textContent = b.running ? 'Bot: running' : 'Bot: off';
+          if (b.running && Array.isArray(b.speedRange)) byId('botSpeed').value = b.speedRange.join('-');
           if (b.running) {
             byId('botMode').value = b.mode;
             keys.clear();
@@ -764,7 +784,8 @@
       }
       byId('botStart').onclick = async () => {
         try {
-          await api('/api/bot/start', { mode: byId('botMode').value });
+          const [lo, hi] = byId('botSpeed').value.split('-').map(Number);
+          await api('/api/bot/start', { mode: byId('botMode').value, speedRange: [lo, hi] });
           setPinMode(false); await pollBot();
         } catch (e) { status.textContent = 'Bot start failed: ' + e.message; }
       };
