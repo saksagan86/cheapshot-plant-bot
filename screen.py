@@ -58,7 +58,10 @@ def on_map(img):
     if _MAGNIFIER is None:
         return True
     r = cv2.matchTemplate(img[480:660, 700:828], _MAGNIFIER, cv2.TM_CCOEFF_NORMED)
-    return float(r.max()) > 0.75
+    _, score, _, (x, y) = cv2.minMaxLoc(r)
+    # Zoomed far out, emoji show through the translucent button panel and the score drops to
+    # ~0.7 (other screens: ~0.35), but the button is always at the same spot.
+    return score > 0.55 and abs(x - 40) <= 8 and abs(y - 60) <= 8
 
 
 def find_player(img):
@@ -84,10 +87,10 @@ def find_ring(img, player):
     th = cv2.morphologyEx(g, cv2.MORPH_TOPHAT, np.ones((7, 7), np.uint8))
     ys, xs = np.nonzero(th > 40)
     d = np.hypot(xs - player[0], ys - player[1])
-    hist, edges = np.histogram(d, bins=np.arange(100, 700, 2))
+    hist, edges = np.histogram(d, bins=np.arange(50, 700, 2))  # ~90 px when zoomed far out
     score = hist / (2 * np.pi * (edges[:-1] + 1))
     i = int(np.argmax(score))
-    if score[i] < 0.35 or score[i] < 3 * np.median(score):  # crowded maps raise the median
+    if score[i] < 0.35 or score[i] < 2.5 * np.median(score):  # crowded maps raise the median
         return None
     return int(edges[i] + 1)
 
