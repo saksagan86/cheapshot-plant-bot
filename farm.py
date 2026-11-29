@@ -288,9 +288,20 @@ async def main(args):
                 img = await screen_on_map(dev)
                 world.add_view(pos, img)
                 v = screen.view(img)
-                log(f"here: {len(v.in_ring(screen.objects(img, v), 0))} buildings, "
-                    f"{len(v.in_ring(screen.plants(img, v), 0))} low-level plants in the ring")
-                if not args.dry_run:
+                here = len(v.in_ring(screen.objects(img, v), 0))
+                log(f"here: {here} buildings, {len(v.in_ring(screen.plants(img, v), 0))} low-level plants in the ring")
+                # Empty spots come first: in a full spot don't stop to build/upgrade when the mode
+                # is "empty", or (auto) when an empty spot is reachable nearby.
+                skip = False
+                if here > EMPTY_ENOUGH and args.mode in ("empty", "auto"):
+                    if args.mode == "empty":
+                        skip = True
+                    else:
+                        empty = world.next_spot(pos, graph, "empty")[1]
+                        skip = bool(empty and empty[4] <= EMPTY_ENOUGH)
+                if skip:
+                    log("full here, going to an empty spot first")
+                elif not args.dry_run:
                     if await farm_here(dev):
                         idle = 0
                     else:
