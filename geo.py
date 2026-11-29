@@ -128,9 +128,11 @@ class RoadGraph:
                         best, best_d = n, d
         return best
 
-    def route(self, start, goal):
-        """Road points from near start to near goal (A*), or None if unreachable."""
-        a, b = self.nearest(start), self.nearest(goal)
+    def route(self, start, goal, start_max_m=300.0):
+        """Road points from near start to near goal (A*), or None if unreachable.
+        start_max_m: how far the first road point may be (the walker goes there in a straight
+        line first, e.g. from a pier or field with no mapped road)."""
+        a, b = self.nearest(start, start_max_m), self.nearest(goal)
         if a is None or b is None:
             return None
         goal_xy = self.coords[b]
@@ -168,7 +170,7 @@ class Cruise:
         self.lo = WALK_KMH_RANGE[0] if lo is None else lo   # read at use: farm.py may change the range
         self.hi = WALK_KMH_RANGE[1] if hi is None else hi
         self.rng = rng
-        self.kmh = rng.uniform(lo, hi)
+        self.kmh = rng.uniform(self.lo, self.hi)
         self.target = self.kmh
         self.hold = rng.uniform(20, 60)
 

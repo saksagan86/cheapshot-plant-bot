@@ -14,7 +14,9 @@ import sys
 
 import cv2
 import numpy as np
+from pymobiledevice3.exceptions import AlreadyMountedError, InvalidServiceError
 from pymobiledevice3.lockdown import create_using_usbmux
+from pymobiledevice3.services.mobile_image_mounter import auto_mount
 from pymobiledevice3.services.screenshot import ScreenshotService
 
 import plant_bot
@@ -62,8 +64,21 @@ class Device:
                 if _port_open(ZX_PORT):
                     break
                 await asyncio.sleep(0.5)
-        self.shots = ScreenshotService(await create_using_usbmux())
-        await self.shots.__aenter__()
+        lockdown = await create_using_usbmux()
+        try:
+            self.shots = ScreenshotService(lockdown)
+            await self.shots.__aenter__()
+        except InvalidServiceError:
+            # After a phone restart the Developer Disk Image (needed for screenshots) is gone:
+            # mount it again and retry once.
+            print("screenshots unavailable (phone restarted?), mounting the Developer Disk Image", flush=True)
+            try:
+                await auto_mount(lockdown)
+            except AlreadyMountedError:
+                pass
+            lockdown = await create_using_usbmux()
+            self.shots = ScreenshotService(lockdown)
+            await self.shots.__aenter__()
         self.zx = plant_bot.ZXTouch("127.0.0.1", ZX_PORT)
         size = self.zx.screen_size()
         if size != (828, 1792):

@@ -32,6 +32,7 @@ ROADS = os.path.join(HERE, "data", "rotterdam_roads.json")
 RING_M = screen.RING_M   # ~150 m: Build all and Upgrade all work on everything inside this ring
 STEP_DISTANCES = (60, 90, 120, 160, 200, 300, 450, 650)  # next circle centre (m, straight line); fully zoomed out the screen shows ~1.5 km
 VISITED_M = 60           # never pick a spot this close to one already tried
+START_MAX_M = 1500       # standing where no road is mapped (pier, port, field): go straight to a road up to this far
 WALK_COST_M = 150        # 150 m more walking is worth one more free place in the ring
 UNKNOWN_CROWDING = 9.0   # a circle not seen yet counts as about half full
 MIN_WORK = 8             # auto: only stop where a circle has at least this much work (plants + free places)
@@ -117,10 +118,10 @@ class World:
                 node = graph.nearest(target, max_m=40)
                 if node is None:  # water, rails, no walkable road nearby
                     continue
-                route = graph.route(pos, graph.coords[node])
+                route = graph.route(pos, graph.coords[node], START_MAX_M)
                 if not route:
                     continue
-                road_m = geo.path_length(route)
+                road_m = geo.distance_m(pos, route[0]) + geo.path_length(route)
                 if road_m > 3 * dist + 60:  # the road goes far around (water, rails): skip
                     continue
                 crowd, plants = self.crowding(e, n), self.plants_in(e, n)
@@ -197,11 +198,14 @@ def here_counts(img):
 
 
 async def walk(dev, graph, start, goal, dry_run):
-    points = graph.route(start, goal)
+    points = graph.route(start, goal, START_MAX_M)
     if not points:
         log("no road route found")
         return start
-    length = geo.path_length(points)
+    off_road = geo.distance_m(start, points[0])
+    if off_road > 40:
+        log(f"no mapped road here: first {off_road:.0f} m straight to the nearest road")
+    length = off_road + geo.path_length(points)
     lo, hi = geo.WALK_KMH_RANGE
     log(f"walking {length:.0f} m on roads (~{length / (geo.WALK_KMH / 3.6) / 60:.1f} min at {lo:.0f}-{hi:.0f} km/h)")
     if dry_run:
