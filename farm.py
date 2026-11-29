@@ -41,6 +41,7 @@ SPOT_MAX_MIN = 30        # never stay longer than this at one spot
 CAMERA_SETTLE = 5.0      # the camera re-centres on the player a few seconds after it stops
 RING_PX_OK = (200, 300)  # zoom the map so the small circle is about this big (normal zoom: 309 px)
 RING_PX_TARGET = 250
+AUTO_ZOOM = False        # off: the pinch was taken as a tap on the phone (opened a building panel)
 
 
 def log(*a):
@@ -304,7 +305,7 @@ async def main(args):
     try:
         while True:
             try:
-                img = await ensure_zoom(dev) if not args.dry_run else await screen_on_map(dev)
+                img = await ensure_zoom(dev) if AUTO_ZOOM and not args.dry_run else await screen_on_map(dev)
                 world.add_view(pos, img)
                 v = screen.view(img)
                 plants_here = len(v.in_ring(screen.plants(img, v), 0))
