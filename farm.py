@@ -39,6 +39,8 @@ QUIET_SEC = 25           # no yellow bar seen for this long = everything here is
 MIN_STAY_SEC = 60        # low-level upgrades finish in a second or two, between two (slow) screenshots
 SPOT_MAX_MIN = 30        # never stay longer than this at one spot
 CAMERA_SETTLE = 5.0      # the camera re-centres on the player a few seconds after it stops
+RING_PX_OK = (200, 300)  # zoom the map so the small circle is about this big (normal zoom: 309 px)
+RING_PX_TARGET = 250
 
 
 def log(*a):
@@ -213,6 +215,21 @@ async def screen_on_map(dev, wait_sec=120):
         await asyncio.sleep(3)
 
 
+async def ensure_zoom(dev):
+    """Pinch until the small circle has a readable size: zoomed far out, buildings and the mods
+    dropped by police merge together and spots are misjudged. Returns the last screenshot."""
+    for _ in range(4):
+        img = await screen_on_map(dev)
+        v = screen.view(img)
+        if v.measured and RING_PX_OK[0] <= v.ring_px <= RING_PX_OK[1]:
+            return img
+        factor = RING_PX_TARGET / v.ring_px if v.measured else 1.8
+        log(f"zoom: circle {v.ring_px if v.measured else '?'} px, pinching x{factor:.2f}")
+        await asyncio.to_thread(dev.pinch, factor)
+        await asyncio.sleep(1.5)
+    return await screen_on_map(dev)
+
+
 async def farm_here(dev):
     """Build all once, then Upgrade all until no yellow bar shows up any more.
 
@@ -287,7 +304,7 @@ async def main(args):
     try:
         while True:
             try:
-                img = await screen_on_map(dev)
+                img = await ensure_zoom(dev) if not args.dry_run else await screen_on_map(dev)
                 world.add_view(pos, img)
                 v = screen.view(img)
                 plants_here = len(v.in_ring(screen.plants(img, v), 0))

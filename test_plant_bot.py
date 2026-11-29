@@ -56,6 +56,16 @@ class GestureTests(unittest.TestCase):
         device.conn, device.buffer = FakeConn(), bytearray()
         self.assertEqual(device.screen_size(), (828, 1792))
 
+    def test_pinch_moves_two_fingers_and_lifts_both(self):
+        fake = FakeDevice()
+        with patch.object(plant_bot.time, "sleep"):
+            plant_bot.pinch(fake, (300, 1200), 200, 400, steps=4)
+        downs = [e for e in fake.events if e[0] == plant_bot.DOWN]
+        ups = [e for e in fake.events if e[0] == plant_bot.UP]
+        self.assertEqual(sorted(e[3] for e in downs), [1, 2])
+        self.assertEqual(sorted(e[3] for e in ups), [1, 2])
+        self.assertEqual({e[2] for e in ups}, {1000, 1400})  # final gap 400 around y=1200
+
     def test_rejects_different_screen_ratio(self):
         with self.assertRaises(ValueError):
             plant_bot.scaled_points((1024, 768), "upgrade")

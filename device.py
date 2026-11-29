@@ -99,6 +99,13 @@ class Device:
         data = await self.shots.take_screenshot()
         return cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
 
+    def pinch(self, factor):
+        """Zoom the map by about `factor` (>1 in, <1 out) with two fingers left of the player,
+        clear of the right-hand buttons, the chat bubble and the bottom sheet."""
+        factor = max(0.5, min(2.0, factor))
+        start = 220 if factor >= 1 else 500
+        plant_bot.pinch(self.zx, (200, 1250), start, round(start * factor))
+
     def gesture(self, action):
         """Hold the chat bubble, slide to 📍 Build all or Up! (Upgrade all), let go."""
         start, end = plant_bot.scaled_points((828, 1792), action)

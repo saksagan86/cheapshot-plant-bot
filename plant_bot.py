@@ -83,6 +83,30 @@ def drag(device, start, end, hold=0.12, duration=0.30, steps=10):  # ~1 s on the
             device.touch(UP, *last)
 
 
+def pinch(device, center, start_gap, end_gap, duration=0.45, steps=12):
+    """Two-finger pinch around center: fingers on a vertical line, gap start_gap -> end_gap px.
+
+    end_gap > start_gap zooms in, smaller zooms out. Both fingers are always lifted.
+    """
+    cx, cy = center
+    down = []
+    try:
+        for finger, sign in ((1, -1), (2, 1)):
+            device.touch(DOWN, cx, round(cy + sign * start_gap / 2), finger)
+            down.append(finger)
+        time.sleep(0.05)
+        for i in range(1, steps + 1):
+            u = i / steps
+            gap = start_gap + (end_gap - start_gap) * u * u * (3 - 2 * u)
+            for finger, sign in ((1, -1), (2, 1)):
+                device.touch(MOVE, cx, round(cy + sign * gap / 2), finger)
+            time.sleep(duration / steps)
+    finally:
+        for finger, sign in ((1, -1), (2, 1)):
+            if finger in down:
+                device.touch(UP, cx, round(cy + sign * end_gap / 2), finger)
+
+
 def parse_args():
     parser = argparse.ArgumentParser(description="ZXTouch Build All / Upgrade All swipe tester")
     parser.add_argument("--action", choices=("build", "upgrade", "build-then-upgrade"),
