@@ -7,10 +7,10 @@
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
   <style>
     :root { color-scheme: light; --face: #c0c0c0; --hi: #ffffff; --lo: #808080; --dk: #404040; --navy: #000080;
-            font: 12px/1.45 Tahoma, Verdana, "Segoe UI", sans-serif; color: #000; background: var(--face); }
+            font: 14px/1.45 Tahoma, Verdana, "Segoe UI", sans-serif; color: #000; background: var(--face); }
     * { box-sizing: border-box; }
     body { margin: 0; height: 100vh; overflow: hidden; background: var(--face); }
-    main { display: grid; grid-template-columns: minmax(350px, 1fr) 360px; height: 100vh; }
+    main { display: grid; grid-template-columns: minmax(350px, 1fr) 410px; height: 100vh; }
     #map { width: 100%; height: 100%; min-height: 0; background: #e5e3df; }
     .win { display: flex; flex-direction: column; min-height: 0; background: var(--face); border-left: 2px solid var(--dk);
            box-shadow: inset 1px 1px var(--hi), inset -1px -1px var(--lo); }
@@ -26,7 +26,7 @@
     legend { padding: 0 4px; }
     label { display: block; margin: 4px 0 3px; }
     button, select, input[type=text] { font: inherit; color: #000; border-radius: 0; }
-    button { background: var(--face); border: 2px solid; border-color: var(--hi) var(--dk) var(--dk) var(--hi); padding: 3px 10px; min-height: 24px; cursor: pointer; }
+    button { background: var(--face); border: 2px solid; border-color: var(--hi) var(--dk) var(--dk) var(--hi); padding: 3px 10px; min-height: 28px; cursor: pointer; }
     button:active:not(:disabled), button[aria-pressed="true"] { border-color: var(--dk) var(--hi) var(--hi) var(--dk); padding: 4px 9px 2px 11px; }
     button:disabled { color: var(--lo); text-shadow: 1px 1px var(--hi); cursor: default; }
     button:focus-visible { outline: 1px dotted #000; outline-offset: -5px; }
@@ -35,23 +35,23 @@
     input[type=range] { width: 100%; }
     .actions { display: flex; gap: 6px; flex-wrap: wrap; margin: 4px 0; }
     .actions button { flex: 1; }
-    .small { font-size: 11px; color: #222; margin: 6px 0; }
+    .small { font-size: 13px; color: #222; margin: 6px 0; }
     .sunken { background: #fff; border: 2px solid; border-color: var(--lo) var(--hi) var(--hi) var(--lo); padding: 4px 6px; }
     .speedbox { display: flex; align-items: baseline; justify-content: space-between; margin: 6px 0; }
-    .speedbox b { font-size: 18px; }
-    #botLog { font: 11px/1.4 "Lucida Console", Monaco, Consolas, monospace; height: 200px; overflow-y: auto; white-space: pre-wrap; margin: 6px 0 0; }
+    .speedbox b { font-size: 21px; }
+    #botLog { font: 12.5px/1.45 "Lucida Console", Monaco, Consolas, monospace; height: 230px; overflow-y: auto; white-space: pre-wrap; margin: 6px 0 0; }
     #botState { font-weight: bold; }
     #botState.on { color: #006400; }
     #status { white-space: pre-wrap; min-height: 32px; }
     .coordinates { font-family: "Lucida Console", Monaco, monospace; overflow-wrap: anywhere; }
-    .keys { display: grid; grid-template-columns: repeat(3, 34px); grid-template-rows: repeat(2, 30px); justify-content: center; gap: 3px; margin: 8px auto; }
-    kbd { display: grid; place-items: center; background: var(--face); border: 2px solid; border-color: var(--hi) var(--dk) var(--dk) var(--hi); font: bold 13px Tahoma, sans-serif; }
+    .keys { display: grid; grid-template-columns: repeat(3, 40px); grid-template-rows: repeat(2, 35px); justify-content: center; gap: 3px; margin: 8px auto; }
+    kbd { display: grid; place-items: center; background: var(--face); border: 2px solid; border-color: var(--hi) var(--dk) var(--dk) var(--hi); font: bold 15px Tahoma, sans-serif; }
     kbd.on { border-color: var(--dk) var(--hi) var(--hi) var(--dk); background: #a8a8a8; }
     .route-list { list-style: none; padding: 0; margin: 6px 0; max-height: 150px; overflow-y: auto; }
     .route-list li { display: flex; align-items: center; gap: 6px; padding: 2px 4px; }
     .route-list li.done { color: var(--lo); }
     .route-list li.active { background: var(--navy); color: #fff; }
-    .route-list .point { flex: 1; font-family: "Lucida Console", monospace; font-size: 11px; }
+    .route-list .point { flex: 1; font-family: "Lucida Console", monospace; font-size: 13px; }
     .route-list button.remove-pin { min-height: 18px; padding: 0 5px; }
     .route-pin { display: grid; place-items: center; width: 22px; height: 22px; background: var(--navy); border: 2px solid #fff; color: #fff; font: bold 11px Tahoma, sans-serif; }
     .route-pin.reached { background: #006400; }
@@ -60,7 +60,7 @@
     .switch label { margin: 0; }
     .statusbar { display: flex; gap: 2px; padding: 4px 8px 6px; }
     .statusbar span { flex: 1; border: 1px solid; border-color: var(--lo) var(--hi) var(--hi) var(--lo); padding: 1px 5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .leaflet-container { font: 12px Tahoma, Verdana, sans-serif; }
+    .leaflet-container { font: 13px Tahoma, Verdana, sans-serif; }
     #map.pin-mode, #map.pin-mode .leaflet-grab { cursor: crosshair !important; }
     @media (max-width: 850px) { body { height: auto; overflow: auto; } main { grid-template-columns: 1fr; height: auto; } #map { height: 60vh; } .win { border-left: 0; } .pages { max-height: none; } }
   </style>
