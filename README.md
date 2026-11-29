@@ -43,6 +43,13 @@ told apart by colour. More modes can be added in `World.next_spot`.
 It waits and touches nothing while a menu or popup is open. If the phone drops off (Wi-Fi,
 cable) it keeps retrying every 5 s; GeoShim holds the player on its last point meanwhile.
 
+**Drive somewhere once by car** (`--drive-to LAT,LON`, panel: `driveTo`): farms here for
+`--drive-after-min` minutes (default 10), then drives there on the fastest roads: 100-120 km/h on
+motorways, ~50 in town, around each road's limit, speeding up and braking gently, slowing for
+bends. One-way streets are respected. Then it farms on at cycling speed. Car roads:
+`python3 make_car_roads.py motorways.json` (town roads from the walking data, plus motorways/trunk
+roads downloaded with the query in `data/rotterdam_car.overpassql` limited to those types).
+
 **USB or Wi-Fi.** Over Wi-Fi the Mac and phone must be on the same (home) network, with Wi-Fi
 connections switched on once while the cable is plugged in:
 `pymobiledevice3 lockdown wifi-connections on`. ZXTouch only accepts local connections, so it is
