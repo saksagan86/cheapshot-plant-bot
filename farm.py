@@ -65,11 +65,13 @@ class World:
         # circle centred there, sampled every ~half circle over all the map seen so far
         self.samples = []
         self.visited = []    # (east, north) of spots done or rejected
+        self.last = None     # (pos, view, water mask) of the latest measured screenshot
 
     def add_view(self, pos, img):
         v = screen.view(img)
         if not v.measured:
             return  # player/scale not found: don't record a view with a guessed scale
+        self.last = (pos, v, screen.water(img))
         pe, pn = geo.local_m(self.origin, pos)
         e0, n0, e1, n1 = v.visible_box_m()
         box = (pe + e0, pn + n0, pe + e1, pn + n1)
@@ -104,10 +106,44 @@ class World:
         o = self._nearest(e, n)
         return 0 if o is None else round(o[3])
 
+    def crosses_water(self, a, b):
+        """True if the straight line a -> b runs over water on the latest screenshot (~10 m of
+        blue in a row: even a narrow harbour channel). Parts off the screen count as land."""
+        if self.last is None:
+            return False
+        vpos, v, mask = self.last
+        ae, an = geo.local_m(vpos, a)
+        be, bn = geo.local_m(vpos, b)
+        steps = max(2, int(math.hypot(be - ae, bn - an) // 5))
+        run = 0
+        for i in range(steps + 1):
+            f = i / steps
+            e, n = ae + (be - ae) * f, an + (bn - an) * f
+            x = int((v.player[0] + e * v.px_per_m) // 2)
+            y = int((v.player[1] - n * v.px_per_m) // 2)
+            if 0 <= y < mask.shape[0] and 0 <= x < mask.shape[1] and mask[y, x]:
+                run += 1
+                if run >= 2:
+                    return True
+            else:
+                run = 0
+        return False
+
+    def road_start(self, pos, graph):
+        """Road node to start walking from: the closest one, or, standing where no road is
+        mapped (port terminal, pier), the closest one reachable without crossing water."""
+        node = graph.nearest(pos, max_m=40)
+        if node is not None:
+            return node
+        return graph.nearest(pos, START_MAX_M, ok=lambda p: not self.crosses_water(pos, p))
+
     def next_spot(self, pos, graph, mode):
         """(mode used, (score, goal, heading, road metres, buildings, plants)) or (mode, None)."""
         pe, pn = geo.local_m(self.origin, pos)
         best = None
+        start = self.road_start(pos, graph)
+        if start is None:
+            return mode, None
         for dist in STEP_DISTANCES:
             for k in range(16):
                 a = k * math.pi / 8
@@ -118,7 +154,7 @@ class World:
                 node = graph.nearest(target, max_m=40)
                 if node is None:  # water, rails, no walkable road nearby
                     continue
-                route = graph.route(pos, graph.coords[node], START_MAX_M)
+                route = graph.route(pos, graph.coords[node], start_node=start)
                 if not route:
                     continue
                 road_m = geo.distance_m(pos, route[0]) + geo.path_length(route)
@@ -197,14 +233,15 @@ def here_counts(img):
             round(screen.CAPACITY * min(1.0, col[y, x] / full)))
 
 
-async def walk(dev, graph, start, goal, dry_run):
-    points = graph.route(start, goal, START_MAX_M)
+async def walk(dev, graph, start, goal, dry_run, world=None):
+    start_node = world.road_start(start, graph) if world else graph.nearest(start, START_MAX_M)
+    points = graph.route(start, goal, start_node=start_node) if start_node is not None else None
     if not points:
         log("no road route found")
         return start
     off_road = geo.distance_m(start, points[0])
     if off_road > 40:
-        log(f"no mapped road here: first {off_road:.0f} m straight to the nearest road")
+        log(f"no mapped road here: first {off_road:.0f} m straight over land to the nearest road")
     length = off_road + geo.path_length(points)
     lo, hi = geo.WALK_KMH_RANGE
     log(f"walking {length:.0f} m on roads (~{length / (geo.WALK_KMH / 3.6) / 60:.1f} min at {lo:.0f}-{hi:.0f} km/h)")
@@ -391,7 +428,7 @@ async def main(args):
                 score, goal, heading, dist, crowd, plants = spot
                 log(f"[{used}] next spot towards {heading:.0f}°, {dist} m by road: "
                     f"~{crowd:.0f} buildings, ~{plants} low-level plants, work ~{work(crowd, plants):.0f}")
-                pos = await walk(dev, graph, pos, goal, args.dry_run)
+                pos = await walk(dev, graph, pos, goal, args.dry_run, world)
                 if args.dry_run:
                     break
                 await asyncio.sleep(CAMERA_SETTLE)

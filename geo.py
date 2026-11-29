@@ -115,24 +115,33 @@ class RoadGraph:
     def _cell(self, lat, lon):
         return int(lat * 111320.0 // self.CELL_M), int(lon * self._lon_m // self.CELL_M)
 
-    def nearest(self, p, max_m=300.0):
-        """Closest road node to p within max_m, or None."""
+    def nearest(self, p, max_m=300.0, ok=None, max_checks=400):
+        """Closest road node to p within max_m, or None. With ok, the closest whose coordinates
+        pass ok((lat, lon)) (only the max_checks closest are tried)."""
         cy, cx = self._cell(*p)
         r = int(max_m // self.CELL_M) + 1
-        best, best_d = None, max_m
+        found = []
         for dy in range(-r, r + 1):
             for dx in range(-r, r + 1):
                 for n in self.cells.get((cy + dy, cx + dx), ()):
                     d = distance_m(p, self.coords[n])
-                    if d < best_d:
-                        best, best_d = n, d
-        return best
+                    if d < max_m:
+                        found.append((d, n))
+        if ok is None:
+            return min(found)[1] if found else None
+        found.sort()
+        for _, n in found[:max_checks]:
+            if ok(self.coords[n]):
+                return n
+        return None
 
-    def route(self, start, goal, start_max_m=300.0):
+    def route(self, start, goal, start_max_m=300.0, start_ok=None, start_node=None):
         """Road points from near start to near goal (A*), or None if unreachable.
         start_max_m: how far the first road point may be (the walker goes there in a straight
-        line first, e.g. from a pier or field with no mapped road)."""
-        a, b = self.nearest(start, start_max_m), self.nearest(goal)
+        line first, e.g. from a pier or terminal with no mapped road); start_ok can refuse
+        a first point (e.g. one across water). start_node skips that search (already done)."""
+        a = start_node if start_node is not None else self.nearest(start, start_max_m, start_ok)
+        b = self.nearest(goal)
         if a is None or b is None:
             return None
         goal_xy = self.coords[b]
