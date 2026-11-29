@@ -161,8 +161,8 @@ def coverage(img, v):
 
 
 def glow(img, v):
-    """Orange upgrade glow (px) around the player: shows while buildings upgrade, at any zoom
-    (the yellow bars are not drawn when the map is fully zoomed out)."""
+    """Orange glow (px) around the player. It marks boosted buildings, NOT upgrades: not used
+    to decide anything, kept only for inspection."""
     hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
     h, s, val = hsv[..., 0], hsv[..., 1], hsv[..., 2]
     g = ((h >= 10) & (h <= 24) & (s >= 120) & (val >= 90) & (val <= 235)).astype(np.uint8)
@@ -212,17 +212,29 @@ def objects(img, v):
 
 
 def bars(img):
-    """Yellow upgrade progress bars (shown above buildings while they upgrade)."""
+    """Upgrade progress bars: thin horizontal bars, pure black with a yellow filling (also drawn
+    fully zoomed out, where the yellow part can be very short or not there yet)."""
     hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
-    m = cv2.inRange(hsv, (18, 140, 200), (32, 255, 255))
-    n, _, st, cen = cv2.connectedComponentsWithStats(m)
+    h, s, v = hsv[..., 0], hsv[..., 1], hsv[..., 2]
+    yellow = (h >= 15) & (h <= 32) & (s > 140) & (v > 200)
+    black = v < 20                      # the map itself is never this dark
+    m = (yellow | black).astype(np.uint8)
+    m[:MAP_TOP] = 0
+    m[MAP_BOTTOM:] = 0
+    x0, y0, x1, y1 = RIGHT_PANEL
+    m[y0:y1, x0:x1] = 0
+    n, lab, st, cen = cv2.connectedComponentsWithStats(m)
     out = []
-    for s, c in zip(st[1:], cen[1:]):
-        _, y, w, h, a = s
-        if 4 <= h <= 14 and w >= 2.2 * h and 30 <= a <= 900 and MAP_TOP < y < MAP_BOTTOM:
-            out.append((int(c[0]), int(c[1])))
+    for i in range(1, n):
+        x, y, w, hh, a = st[i]
+        if not (5 <= hh <= 16 and w >= 2.5 * hh and a >= 0.6 * w * hh and w <= 140):
+            continue
+        part = lab[y:y + hh, x:x + w] == i
+        fy = yellow[y:y + hh, x:x + w][part].mean()
+        fk = black[y:y + hh, x:x + w][part].mean()
+        if (fy > 0.08 and fk > 0.08) or fk > 0.6 or fy > 0.9:
+            out.append((int(cen[i][0]), int(cen[i][1])))
     return out
-
 
 def plants(img, v):
     """Screen points of low-level plants (🌵🌻🌹🌺🍄🌳🌲🎄): the colourful buildings.

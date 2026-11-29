@@ -3,9 +3,9 @@
 Upgrade all until nothing upgrades any more (buildings maxed to 🗿), then on to the next spot.
 
 Modes (how the next spot is picked):
-  empty    the emptiest ring nearby (most room for Build all)
-  upgrade  the ring with the most low-level plants (🌵🌻🌹🌺🍄🌳🌲🎄) to push up to 🗿
-  auto     empty first; once no really empty ring is near, upgrade (default)
+  auto     the circle with the most work: low-level plants to upgrade + free places (default)
+  empty    the emptiest circle nearby (most room for Build all)
+  upgrade  the circle with the most low-level plants (🌵🌻🌹🌺🍄🌳🌲🎄) to push up to 🗿
 🗿 and everything above it (mountains, castles) is left alone.
 
 Walking copies GeoShim's route mode: small steps about every 0.9 s, never a jump.
@@ -32,7 +32,7 @@ STEP_DISTANCES = (60, 90, 120, 160, 200, 300, 450, 650)  # next circle centre (m
 VISITED_M = 60           # never pick a spot this close to one already tried
 WALK_COST_M = 150        # 150 m more walking is worth one more free place in the ring
 UNKNOWN_CROWDING = 9.0   # a circle not seen yet counts as about half full
-GLOW_BUSY = 2500         # px of orange upgrade glow near the player = still upgrading
+MIN_WORK = 8             # auto: only stop where a circle has at least this much work (plants + free places)
 EMPTY_ENOUGH = 5         # auto mode: the small circle holds ~15-18; at most this many = empty
 MIN_PLANTS = 3           # upgrade mode: only walk to rings with at least this many low-level plants
 UPGRADE_EVERY = 1.5      # seconds between Upgrade all presses (the gesture itself takes ~0.6 s)
@@ -103,12 +103,6 @@ class World:
 
     def next_spot(self, pos, graph, mode):
         """(mode used, (score, goal, heading, road metres, buildings, plants)) or (mode, None)."""
-        if mode == "auto":
-            empty = self.next_spot(pos, graph, "empty")[1]
-            if empty and empty[4] <= EMPTY_ENOUGH:
-                return "empty", empty
-            up = self.next_spot(pos, graph, "upgrade")[1]
-            return ("upgrade", up) if up else ("empty", empty)
         pe, pn = geo.local_m(self.origin, pos)
         best = None
         for dist in STEP_DISTANCES:
@@ -130,6 +124,8 @@ class World:
                 crowd, plants = self.crowding(e, n), self.plants_in(e, n)
                 if mode == "empty":
                     score = crowd + road_m / WALK_COST_M
+                elif mode == "auto":   # most work: low-level plants to upgrade + free places to build
+                    score = -work(crowd, plants) + road_m / WALK_COST_M
                 else:
                     if plants < MIN_PLANTS:
                         continue
@@ -173,6 +169,11 @@ async def walk_via_panel(start, points):
         except Exception:
             pass
         raise
+
+
+def work(buildings, plants):
+    """What one stop can do in a circle: low-level plants to upgrade + free places to build."""
+    return plants + max(0.0, screen.CAPACITY - buildings)
 
 
 def full_coverage(v):
@@ -283,8 +284,8 @@ async def farm_here(dev):
             state["on_map"] = screen.on_map(img)
             if not state["on_map"]:
                 continue
-            # yellow bars (not drawn when fully zoomed out) or the orange upgrade glow
-            bars = screen.bars(img) or screen.glow(img, screen.view(img)) > GLOW_BUSY
+            # black/yellow upgrade bars (also drawn fully zoomed out)
+            bars = screen.bars(img)  # (the orange glow is a boost, not an upgrade)
             if bars:
                 busy += 1
                 last_bar = time.monotonic()
@@ -328,17 +329,16 @@ async def main(args):
                 here, plants_here = here_counts(img)
                 here = max(here, plants_here)
                 log(f"here: ~{here} buildings, ~{plants_here} low-level plants in the circle")
-                # Empty spots come first: in a full spot don't stop to build/upgrade when the mode
-                # is "empty", or (auto) when an empty spot is reachable nearby.
+                # Don't spend time where there is little to do: in "empty" mode skip a full spot,
+                # in "auto" skip a spot with little work when a circle with enough work is near.
                 skip = False
-                if here > EMPTY_ENOUGH and args.mode in ("empty", "auto"):
-                    if args.mode == "empty":
-                        skip = True
-                    else:
-                        empty = world.next_spot(pos, graph, "empty")[1]
-                        skip = bool(empty and empty[4] <= EMPTY_ENOUGH)
+                if args.mode == "empty":
+                    skip = here > EMPTY_ENOUGH
+                elif args.mode == "auto" and work(here, plants_here) < MIN_WORK:
+                    best = world.next_spot(pos, graph, "auto")[1]
+                    skip = bool(best and work(best[4], best[5]) >= MIN_WORK)
                 if skip:
-                    log("full here, going to an empty spot first")
+                    log(f"little to do here (work ~{work(here, plants_here):.0f}), moving on")
                 elif not args.dry_run:
                     if await farm_here(dev):
                         idle = 0
@@ -355,7 +355,7 @@ async def main(args):
                     break
                 score, goal, heading, dist, crowd, plants = spot
                 log(f"[{used}] next spot towards {heading:.0f}°, {dist} m by road: "
-                    f"~{crowd:.0f} buildings, {plants} low-level plants in its ring")
+                    f"~{crowd:.0f} buildings, ~{plants} low-level plants, work ~{work(crowd, plants):.0f}")
                 pos = await walk(dev, graph, pos, goal, args.dry_run)
                 if args.dry_run:
                     break
