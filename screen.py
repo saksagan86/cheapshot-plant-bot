@@ -217,7 +217,7 @@ def bars(img):
     hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
     h, s, v = hsv[..., 0], hsv[..., 1], hsv[..., 2]
     yellow = (h >= 15) & (h <= 32) & (s > 140) & (v > 200)
-    black = v < 20                      # the map itself is never this dark
+    black = v < 8                       # bars are pure black; gaps between emoji are ~17
     m = (yellow | black).astype(np.uint8)
     m[:MAP_TOP] = 0
     m[MAP_BOTTOM:] = 0
@@ -232,7 +232,7 @@ def bars(img):
         part = lab[y:y + hh, x:x + w] == i
         fy = yellow[y:y + hh, x:x + w][part].mean()
         fk = black[y:y + hh, x:x + w][part].mean()
-        if (fy > 0.08 and fk > 0.08) or fk > 0.6 or fy > 0.9:
+        if (fy > 0.05 and fk > 0.05) or fy > 0.9:  # an all-black bar alone is too easy to fake
             out.append((int(cen[i][0]), int(cen[i][1])))
     return out
 
