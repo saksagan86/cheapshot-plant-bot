@@ -21,6 +21,9 @@ const MAX_ROUTE_POINTS = 100;
 const GAME_PROCESS = 'Cheapshot';
 const KILLALL_BIN = process.env.GEOSHIM_KILLALL_BIN || '/usr/bin/killall';
 const BOT_ROUTE_POINTS = 3000;   // bot routes follow every bend of the road
+// One shared SSH connection instead of a new one per GPS step (~1/s): far lighter on Wi-Fi.
+const SSH_SHARED = ['-o', 'ControlMaster=auto', '-o', 'ControlPath=~/.ssh/cm-panel-%p', '-o', 'ControlPersist=120',
+                    '-o', 'ServerAliveInterval=5', '-o', 'ServerAliveCountMax=2'];
 const FARM_DIR = fileURLToPath(new URL('..', import.meta.url));
 const BOT_PYTHON = process.env.PLANTBOT_PYTHON ||
   [FARM_DIR + '.venv/bin/python', FARM_DIR + '../bot/.venv/bin/python'].find(p => existsSync(p)) || 'python3';
@@ -52,7 +55,7 @@ function execute(command, args = []) {
   }
   if (!TARGET) return Promise.reject(Error('Set GEOSHIM_SSH_TARGET first'));
   const remoteCommand = [BIN, command, ...args].map(quote).join(' ');
-  const sshArgs = ['-p', String(SSH_PORT), '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5', TARGET, remoteCommand];
+  const sshArgs = ['-p', String(SSH_PORT), '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5', ...SSH_SHARED, TARGET, remoteCommand];
   return new Promise((resolve, reject) => {
     const child = spawn('ssh', sshArgs, { shell: false, windowsHide: true });
     let output = '', errors = '', timedOut = false;
@@ -98,7 +101,7 @@ function rawSSH(argv) {
   const remote = argv.map(quote).join(' ');
   return new Promise((resolve, reject) => {
     const child = spawn('ssh',
-      ['-p', String(SSH_PORT), '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5', TARGET, remote],
+      ['-p', String(SSH_PORT), '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5', ...SSH_SHARED, TARGET, remote],
       { shell: false, windowsHide: true });
     let stdout = '', stderr = '', timedOut = false;
     const timer = setTimeout(() => { timedOut = true; child.kill(); }, 9000);
@@ -296,10 +299,23 @@ async function routeTick() {
     const now = Date.now();
     const dt = Math.max(0, Math.min((now - r.lastAt) / 1000, 2));
     r.lastAt = now;
+    const before = { lat: r.lat, lon: r.lon, index: r.index };
     const course = stepPosition(r, (r.speedKmh / 3.6) * dt);
     // State may have changed while waiting for the previous SSH operation.
     if (r.state !== 'running') return;
-    await enqueue('move', fixArgs(r.lat, r.lon, r.speedKmh / 3.6, course));
+    try {
+      await enqueue('move', fixArgs(r.lat, r.lon, r.speedKmh / 3.6, course));
+      r.failures = 0;
+    } catch (err) {
+      // A bot walk survives short Wi-Fi drops: go back to the last point the phone received and
+      // retry on the next tick (a normal-sized step, capped at 2 s of walking); give up after ~20 s.
+      if (r.source === 'bot' && (r.failures = (r.failures || 0) + 1) < 20) {
+        Object.assign(r, before);
+        r.message = 'Phone not answering, retrying (' + r.failures + ')...';
+        return;
+      }
+      throw err;
+    }
     if (r.state !== 'running') return;
     if (r.index >= r.points.length) {
       r.state = 'finishing';

@@ -61,7 +61,7 @@ def scaled_points(size, action):
     return scale(BUBBLE), scale(BUTTONS[action])
 
 
-def drag(device, start, end, hold=0.25, duration=0.36, steps=12):
+def drag(device, start, end, hold=0.12, duration=0.30, steps=10):  # ~1 s on the bubble opens the chat
     """Press bubble, slide to selected command, release even after an error."""
     pressed = False
     last = start
@@ -93,11 +93,11 @@ def parse_args():
                         help="Seconds between successive upgrades")
     parser.add_argument("--build-delay", type=float, default=1.0,
                         help="Seconds to wait after Build All before starting upgrades")
-    parser.add_argument("--hold", type=float, default=0.25,
+    parser.add_argument("--hold", type=float, default=0.12,
                         help="Seconds to hold chat bubble before dragging")
-    parser.add_argument("--duration", type=float, default=0.36,
+    parser.add_argument("--duration", type=float, default=0.30,
                         help="Seconds used for the drag")
-    parser.add_argument("--steps", type=int, default=12,
+    parser.add_argument("--steps", type=int, default=10,
                         help="Number of intermediate touch movements")
     parser.add_argument("--host", default="127.0.0.1",
                         help="ZXTouch host (run locally on phone; keep on loopback)")

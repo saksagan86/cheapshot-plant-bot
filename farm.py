@@ -32,7 +32,7 @@ STEP_DISTANCES = (60, 90, 120, 160, 200)  # where the next ring centre is looked
 VISITED_M = 60           # never pick a spot this close to one already tried
 WALK_COST_M = 150        # 150 m more walking is worth one more free place in the ring
 UNKNOWN_CROWDING = 12.0  # a ring mostly off-screen so far counts as about half full
-EMPTY_ENOUGH = 15        # auto mode: a ring with at most this many buildings still counts as empty
+EMPTY_ENOUGH = 5         # auto mode: the small circle holds ~15-18; at most this many = empty
 MIN_PLANTS = 3           # upgrade mode: only walk to rings with at least this many low-level plants
 UPGRADE_EVERY = 1.5      # seconds between Upgrade all presses (the gesture itself takes ~0.6 s)
 QUIET_SEC = 25           # no yellow bar seen for this long = everything here is maxed
@@ -316,11 +316,17 @@ async def main(args):
             except Exception as e:
                 # Lost the phone (Wi-Fi/cable) or the game: GeoShim keeps the player on its last
                 # point, so nothing moves meanwhile. Reconnect, stand still where it is, carry on.
-                log(f"connection lost ({type(e).__name__}: {e})")
-                dev.close()
-                dev = await connect()
-                pos = await dev.position()
-                await dev.move(pos, 0, -1)
+                log(f"connection lost ({type(e).__name__}: {str(e).splitlines()[0][:160]})")
+                while True:  # keep trying until the phone answers again; never give up
+                    dev.close()
+                    dev = await connect()
+                    try:
+                        pos = await dev.position()
+                        await dev.move(pos, 0, -1)
+                        break
+                    except Exception as e2:
+                        log(f"phone still not answering ({type(e2).__name__}), retrying in 5 s")
+                        await asyncio.sleep(5)
                 log("reconnected, carrying on from here")
     finally:
         if not args.dry_run:
