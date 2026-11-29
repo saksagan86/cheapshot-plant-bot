@@ -8,14 +8,20 @@
   <style>
     :root { color-scheme: dark; font-family: Inter, ui-sans-serif, system-ui, sans-serif; background: #0d1320; color: #e9f0ff; }
     * { box-sizing: border-box; }
-    body { margin: 0; min-height: 100vh; }
+    body { margin: 0; height: 100vh; overflow: hidden; display: flex; flex-direction: column; }
     header { padding: 14px 23px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid #273448; }
     h1 { font-size: 19px; margin: 0; }
     .tag { background: #263b55; border-radius: 20px; padding: 6px 10px; font-size: 12px; color: #c5daf9; }
-    main { display: grid; grid-template-columns: minmax(350px, 1fr) 320px; min-height: calc(100vh - 57px); }
-    #map { width: 100%; min-height: 640px; background: #ece8e0; }
-    aside { padding: 24px; border-left: 1px solid #263448; background: #121e2e; }
-    .panel { border: 1px solid #344258; background: #19273a; border-radius: 14px; padding: 15px; margin-bottom: 18px; }
+    main { display: grid; grid-template-columns: minmax(350px, 1fr) 340px; flex: 1; min-height: 0; }
+    #map { width: 100%; height: 100%; min-height: 0; background: #ece8e0; }
+    aside { padding: 16px; border-left: 1px solid #263448; background: #121e2e; overflow-y: auto; min-height: 0; }
+    .panel { border: 1px solid #344258; background: #19273a; border-radius: 14px; padding: 13px 15px; margin-bottom: 12px; }
+    details.fold > summary { cursor: pointer; list-style: none; display: flex; align-items: center; justify-content: space-between; }
+    details.fold > summary::-webkit-details-marker { display: none; }
+    details.fold > summary::after { content: '▸'; color: #9fb3cc; }
+    details.fold[open] > summary::after { content: '▾'; }
+    details.fold > summary h2 { margin: 0; }
+    details.fold[open] > summary { margin-bottom: 13px; }
     h2 { font-size: 15px; margin: 0 0 13px; }
     label { display: block; color: #b9c8dd; font-size: 13px; margin-bottom: 9px; }
     button, select, input[type=text] { background: #304767; color: #f5f8ff; border: 1px solid #516a8c; padding: 10px 12px; border-radius: 9px; font: inherit; }
@@ -53,7 +59,7 @@
     a { color: #9ecaff; }
     #botLog { font: 11px/1.45 ui-monospace, Consolas, monospace; color: #b9d3ef; background: #101a28; border: 1px solid #2c3d55; border-radius: 8px; padding: 8px; max-height: 190px; overflow-y: auto; white-space: pre-wrap; margin: 10px 0 0; }
     #botState.on { color: #50dfa9; }
-    @media (max-width: 850px) { main { grid-template-columns: 1fr; } #map { min-height: 55vh; } aside { border-left: 0; border-top: 1px solid #344258; } }
+    @media (max-width: 850px) { body { height: auto; overflow: auto; display: block; } main { grid-template-columns: 1fr; } #map { height: 60vh; } aside { border-left: 0; border-top: 1px solid #344258; overflow: visible; } }
   </style>
 </head>
 <body>
@@ -64,6 +70,22 @@
   <main>
     <div id="map" aria-label="Interactive map; click to choose a starting coordinate"></div>
     <aside>
+      <section class="panel">
+        <h2>Bots</h2>
+        <label for="botMode">Mode</label>
+        <select id="botMode">
+          <option value="farm-auto">Farm – auto (empty spots first, then low-level plants)</option>
+          <option value="farm-empty">Farm – empty spots only</option>
+          <option value="farm-upgrade">Farm – upgrade low-level plants only</option>
+        </select>
+        <div class="actions">
+          <button class="primary" id="botStart">Start bot</button>
+          <button class="danger" id="botStop" disabled>Stop bot</button>
+        </div>
+        <p class="small" id="botState">No bot running.</p>
+        <p class="small">While a bot runs it does all the moving (on roads, through this page): WASD, pins and Start are locked. Stop bot leaves the player standing where it is.</p>
+        <pre id="botLog" hidden></pre>
+      </section>
       <section class="panel">
         <h2>Session</h2>
         <div class="actions">
@@ -93,8 +115,8 @@
         </div>
         <p class="small">Hold W/A/S/D to move. Diagonal movement is normalized. Release keys to stop. The phone receives approximately one GPS update per second. Higher speeds may be rejected by some apps.</p>
       </section>
-      <section class="panel">
-        <h2>Autopilot route</h2>
+      <details class="panel fold">
+        <summary><h2>Autopilot route</h2></summary>
         <p class="small hint">Click <strong>Add pins</strong>, then click the map to place numbered stops. Click <strong>Done adding pins</strong> when finished. Shift+click also adds a pin at any time.</p>
         <div class="actions">
           <button id="pinMode" aria-pressed="false">Add pins</button>
@@ -119,30 +141,14 @@
         </div>
         <p class="small">With this checked, route completion force-closes Cheapshot, verifies it is gone, then restores real GPS. If closure fails, spoofing remains enabled. The Stop button follows the same safe order.</p>
         <p class="small"><a href="https://cheapshot.pro/map" target="_blank" rel="noopener noreferrer">Open Cheapshot Pro monument map ↗</a> (a separate community map; sign-in may be required for monuments).</p>
-      </section>
-      <section class="panel">
-        <h2>Bots</h2>
-        <label for="botMode">Mode</label>
-        <select id="botMode">
-          <option value="farm-auto">Farm – auto (empty spots first, then low-level plants)</option>
-          <option value="farm-empty">Farm – empty spots only</option>
-          <option value="farm-upgrade">Farm – upgrade low-level plants only</option>
-        </select>
-        <div class="actions">
-          <button class="primary" id="botStart">Start bot</button>
-          <button class="danger" id="botStop" disabled>Stop bot</button>
-        </div>
-        <p class="small" id="botState">No bot running.</p>
-        <p class="small">While a bot runs it does all the moving (on roads, through this page): WASD, pins and Start are locked. Stop bot leaves the player standing where it is.</p>
-        <pre id="botLog" hidden></pre>
-      </section>
-      <section class="panel">
-        <h2>Coordinates</h2>
+      </details>
+      <details class="panel fold">
+        <summary><h2>Coordinates</h2></summary>
         <p class="coordinates" id="coords">51.9225000, 4.4791700</p>
         <p class="small" id="heading">Direction: stopped</p>
         <button id="center">Center map</button>
         <p class="small">Local tool for development and controlled GPS testing. Games may reject or log simulated locations; successful delivery is not guaranteed.</p>
-      </section>
+      </details>
     </aside>
   </main>
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
