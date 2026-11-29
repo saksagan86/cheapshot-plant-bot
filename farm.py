@@ -367,28 +367,68 @@ async def capture_and_build(dev):
     await asyncio.sleep(2.0)
 
 
-ON_THE_WAY = ("capture", "build", "upgrade", "upgrade")   # pressed in turn while moving
+ON_THE_WAY_EVERY = (1.8, 3.2)   # seconds between presses while moving
+ON_THE_WAY_FREE = 4             # Build all only when the circle has at least this many free places
+
+
+def next_on_the_way(last, free, since_build, rng=random):
+    """What to press next while moving: Capture all and Upgrade all take turns (now and then
+    twice the same, like by hand); Build all slips in between when the circle has room."""
+    if free >= ON_THE_WAY_FREE and since_build > 6:
+        return "build"
+    if rng.random() < 0.2:
+        return last if last in ("capture", "upgrade") else "upgrade"
+    return "upgrade" if last == "capture" else "capture"
 
 
 async def on_the_way(dev, stats):
-    """While walking or driving: Capture all (other players' faded plants), Build all (empty
-    places), Upgrade all, Upgrade all, ... one every 3-6 s, only on the plain map."""
-    i, warned = 0, False
-    while True:
-        await asyncio.sleep(random.uniform(*UPGRADE_EVERY))
-        try:
-            img = await dev.screenshot()
-            if not screen.on_map(img):
-                continue   # never press over a menu or popup
-            await asyncio.to_thread(dev.gesture, ON_THE_WAY[i % len(ON_THE_WAY)])
-            i += 1
-            stats["presses"] = i
-        except asyncio.CancelledError:
-            raise
-        except Exception as e:   # a lost screenshot/touch: the walk itself notices a real outage
-            if not warned:
-                log(f"pressing on the way failed once ({type(e).__name__}), carrying on")
-                warned = True
+    """While walking or driving: press Capture all / Upgrade all (and Build all where there is
+    room) every ~2-3 s, only on the plain map. Screenshots (3-4 s each over Wi-Fi) run beside
+    the pressing, so the pace isn't held up by them."""
+    state = {"on_map": False, "seen": 0.0, "free": 0}
+    warned = []
+
+    def warn(e):
+        if not warned:   # a lost screenshot/touch: the walk itself notices a real outage
+            log(f"pressing on the way failed once ({type(e).__name__}), carrying on")
+            warned.append(1)
+
+    async def watch():
+        while True:
+            try:
+                img = await dev.screenshot()
+                state["on_map"] = screen.on_map(img)
+                if state["on_map"] and screen.view(img).measured:
+                    state["free"] = screen.CAPACITY - here_counts(img)[0]
+                state["seen"] = time.monotonic()
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                warn(e)
+                await asyncio.sleep(2)
+
+    watcher = asyncio.create_task(watch())
+    last, last_build = None, 0.0
+    try:
+        while True:
+            await asyncio.sleep(random.uniform(*ON_THE_WAY_EVERY))
+            fresh = time.monotonic() - state["seen"] < 8.0
+            if not (state["on_map"] and fresh):
+                continue   # never press blind or over a menu/popup
+            action = next_on_the_way(last, state["free"], time.monotonic() - last_build)
+            try:
+                await asyncio.to_thread(dev.gesture, action)
+            except Exception as e:
+                warn(e)
+                continue
+            last = action
+            if action == "build":
+                last_build = time.monotonic()
+                state["free"] = 0   # filled; the next screenshot tells again
+            stats["presses"] += 1
+            stats[action] = stats.get(action, 0) + 1
+    finally:
+        watcher.cancel()
 
 
 async def moving(dev, coro):
@@ -404,7 +444,8 @@ async def moving(dev, coro):
         except (asyncio.CancelledError, Exception):
             pass
         if stats["presses"]:
-            log(f"pressed Capture/Build/Upgrade all {stats['presses']} times on the way")
+            log(f"on the way: {stats.get('capture', 0)} Capture all, {stats.get('build', 0)} Build all, "
+                f"{stats.get('upgrade', 0)} Upgrade all")
 
 
 async def drive(dev, cars, start, dest):
