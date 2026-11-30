@@ -46,7 +46,14 @@ const JITTER_PY = [
   "    ctypes.CDLL(None).notify_post(b'xyz.regulad.geoshim/prefsChanged')",
   "print(d.get('JitterMetres', 0.6))"
 ].join('\n');
+// The chosen jitter is remembered here (local only) and passed on every Start: `geoshim start`
+// otherwise resets it to its default (0.6 m).
+const SETTINGS_FILE = new URL('./settings.json', import.meta.url);
+function readSettings() {
+  try { return JSON.parse(readFileSync(SETTINGS_FILE, 'utf8')); } catch { return {}; }
+}
 function geoshimJitter(metres) {
+  if (metres !== undefined) writeFileSync(SETTINGS_FILE, JSON.stringify({ ...readSettings(), jitter: metres }));
   const argv = ['/usr/bin/python3', '-c', JITTER_PY];
   if (metres !== undefined) argv.push(numeric(metres, 0, 5, 'jitter'));
   return enqueueTask(async () => {
@@ -514,7 +521,8 @@ http.createServer(async (req, res) => {
       const body = await jsonBody(req);
       const xy = coord(body.lat, body.lon);
       const args = path === '/api/start'
-        ? ['-x', numeric(xy.lat, -90, 90, 'latitude'), '-y', numeric(xy.lon, -180, 180, 'longitude')]
+        ? ['-x', numeric(xy.lat, -90, 90, 'latitude'), '-y', numeric(xy.lon, -180, 180, 'longitude'),
+           ...(readSettings().jitter !== undefined ? ['--jitter', numeric(readSettings().jitter, 0, 5, 'jitter')] : [])]
         : fixArgs(xy.lat, xy.lon, body.speed ?? 0, body.course ?? -1);
       return respond(res, 200, {
         ok: true,

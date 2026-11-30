@@ -178,5 +178,9 @@ afterwards. Nothing is pressed on the way. Without the panel: `python farm.py --
 
 GeoShim lets the point wander a little while the player stands, like real GPS (`JitterMetres`,
 sigma per axis, slowly drifting over ~8 s). The panel's **GPS jitter** setting changes it on the
-phone right away: off, 0.15, 0.3 or 0.6 m (the old value). Bigger values look like the
-character shaking.
+phone right away: off, 0.15, 0.3 or 0.6 m (the old value). The panel remembers it and passes it
+on every Start (`geoshim start` would reset it to 0.6 m).
+
+Measured 2026-11-30 at street zoom, camera on the player: with the phone's real GPS (GeoShim off)
+the player stayed exactly in place for 35 s; with GeoShim on, 0.15 m moved the map up to ~25 px
+and 0.6 m up to ~97 px, 0 m not at all. So **Off** is what a real iPhone lying still looks like.
