@@ -311,14 +311,66 @@ async def walk(dev, graph, start, goal, dry_run, world=None):
     return w.pos
 
 
+REOPEN = True            # --no-reopen: never open the game, also not after iOS killed it
+REOPEN_MAX_PER_HOUR = 3
+REOPEN_TRY_SEC = 180     # the jetsam report can come a little after the game is gone
+GEOSHIM_SAME_M = 30
+_last_on_map = time.time()   # when the plain map was last seen (epoch)
+_reopens = []
+
+
+async def reopen_after_ios_kill(dev):
+    """Open Cheapshot again, only when iOS killed it (a jetsam report names it, e.g. its memory
+    limit) and GeoShim still holds the location: the game then starts right where it was, never
+    at the phone's real location. A game the user closed is left closed. Returns True if opened."""
+    if not REOPEN:
+        return False
+    now = time.time()
+    if sum(now - t < 3600 for t in _reopens) >= REOPEN_MAX_PER_HOUR:
+        return False
+    try:
+        reason = await dev.ios_killed_game(_last_on_map - 60)
+        if not reason:
+            return False
+        before = await dev.geoshim_status()
+        await asyncio.sleep(3)
+        after = await dev.geoshim_status()
+    except Exception as e:
+        log(f"could not check why the game closed ({type(e).__name__}), not reopening it")
+        return False
+    def holding(st):
+        return bool(st.get("enabled") and st.get("has_coordinate") and st.get("serving"))
+    if not (holding(before) and holding(after)) or geo.distance_m(
+            (before["latitude"], before["longitude"]), (after["latitude"], after["longitude"])) > GEOSHIM_SAME_M:
+        log(f"iOS closed Cheapshot ({reason}), but GeoShim isn't steadily holding the location: "
+            "not reopening (the game could see the real location)")
+        _reopens.append(now)   # don't keep checking every 30 s
+        return False
+    log(f"iOS closed Cheapshot ({reason}: memory limit) - reopening it; GeoShim still holds the same "
+        "spot, so the game starts where it was")
+    _reopens.append(now)
+    await dev.open_game()
+    await asyncio.sleep(20)
+    try:
+        if not holding(await dev.geoshim_status()):
+            log("warning: GeoShim stopped holding the location after the game opened")
+    except Exception:
+        pass
+    return True
+
+
 async def screen_on_map(dev, wait_sec=120):
     """A screenshot of the plain map; waits (touching nothing) while a menu or popup is open.
-    If the game is closed it waits for the user to open it: the bot never starts the game."""
+    If the game is closed: when iOS killed it (memory), it is opened again at the same spot
+    (reopen_after_ios_kill); otherwise the bot waits for the user to open it."""
+    global _last_on_map
     t0 = time.monotonic()
     warned, checked, closed, chat_taps = False, 0.0, False, 0
+    closed_at = 0.0
     while True:
         img = await dev.screenshot()
         if screen.on_map(img):
+            _last_on_map = time.time()
             return img
         if screen.chat_open(img):
             # a press on the bubble got delayed (Wi-Fi) and became a long press: close the chat
@@ -339,8 +391,12 @@ async def screen_on_map(dev, wait_sec=120):
             checked = now
             if not await dev.game_running():
                 if not closed:
-                    log("Cheapshot is closed - waiting until you open it (the bot never opens it)")
-                    closed = True
+                    closed, closed_at = True, now
+                if now - closed_at < REOPEN_TRY_SEC and await reopen_after_ios_kill(dev):
+                    closed, warned, t0 = False, False, time.monotonic()
+                    continue
+                if closed_at == now:
+                    log("Cheapshot is closed - waiting until you open it")
                 t0 = time.monotonic()   # keep waiting, however long it takes
                 await asyncio.sleep(3)
                 continue
@@ -760,6 +816,8 @@ if __name__ == "__main__":
                          "then farm there at cycling speed")
     ap.add_argument("--drive-after-min", type=float, default=10.0,
                     help="farm this many minutes before driving off (default 10)")
+    ap.add_argument("--no-reopen", action="store_true",
+                    help="never open the game, also not after iOS closed it for memory")
     ap.add_argument("--capture", action="store_true",
                     help="also press Capture all (takes other players' faded buildings; they are notified)")
     ap.add_argument("--stop-after-drive", action="store_true",
@@ -770,6 +828,7 @@ if __name__ == "__main__":
         geo.WALK_KMH = (args.speed_min + args.speed_max) / 2
     CONTROLLER = args.controller.rstrip("/") if args.controller else None
     CAPTURE = args.capture
+    REOPEN = not args.no_reopen
     try:
         asyncio.run(main(args))
     except KeyboardInterrupt:

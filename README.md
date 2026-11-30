@@ -45,6 +45,13 @@ circle's plants again.
 🗿 and everything above it (mountains, castles) is gray and left alone; low-level plants are
 told apart by colour. More modes can be added in `World.next_spot`.
 
+**When iOS closes the game** (jetsam: Cheapshot grows to its 2200 MB memory limit after a few
+hours), the bot opens it again, but only if the phone's jetsam report names Cheapshot and GeoShim
+is enabled and holding the same spot (checked twice, 3 s apart): GeoShim substitutes the location
+in locationd, so the game starts where it was, never at the phone's real location. A game you
+closed yourself leaves no such report and stays closed until you open it. At most 3 reopens an
+hour; `--no-reopen` turns it off. The bot never closes the game.
+
 It waits and touches nothing while a menu or popup is open, also an iOS alert such as "20% battery
 remaining" (the screen darkens: the white profile bar at the bottom turns gray); that time never
 counts as "nothing left to upgrade here". If a press on the chat bubble gets delayed over Wi-Fi and opens

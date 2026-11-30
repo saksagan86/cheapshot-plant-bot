@@ -106,3 +106,52 @@ class UpgradePriorityTests(unittest.TestCase):
         self.assertFalse(farm.should_skip_for_plants(8, best))   # enough here: upgrade them
         self.assertFalse(farm.should_skip_for_plants(1, None))   # nothing better: stay
         self.assertFalse(farm.should_skip_for_plants(3, best[:5] + (6,)))  # only a bit better
+
+
+class ReopenTests(unittest.TestCase):
+    """The game is opened again only after an iOS kill, with GeoShim steadily holding the spot."""
+
+    class FakeDevice:
+        def __init__(self, reason, statuses):
+            self.reason, self.statuses, self.opened = reason, list(statuses), 0
+
+        async def ios_killed_game(self, since):
+            return self.reason
+
+        async def geoshim_status(self):
+            return self.statuses.pop(0) if len(self.statuses) > 1 else self.statuses[0]
+
+        async def open_game(self):
+            self.opened += 1
+
+    HOLD = {"enabled": True, "has_coordinate": True, "serving": True, "latitude": 51.88, "longitude": 4.49}
+
+    def run_case(self, reason, statuses):
+        import asyncio
+        import farm
+        dev = self.FakeDevice(reason, statuses)
+        farm._reopens.clear()
+        old_log, old_sleep = farm.log, asyncio.sleep
+        farm.log = lambda *a: None
+        async def no_wait(_):
+            pass
+        farm.asyncio.sleep = no_wait
+        try:
+            opened = asyncio.run(farm.reopen_after_ios_kill(dev))
+        finally:
+            farm.log, farm.asyncio.sleep = old_log, old_sleep
+        return opened, dev.opened
+
+    def test_ios_kill_same_spot_reopens(self):
+        self.assertEqual(self.run_case("per-process-limit", [self.HOLD]), (True, 1))
+
+    def test_closed_by_user_stays_closed(self):
+        self.assertEqual(self.run_case(None, [self.HOLD]), (False, 0))
+
+    def test_geoshim_off_stays_closed(self):
+        off = dict(self.HOLD, enabled=False, serving=False)
+        self.assertEqual(self.run_case("per-process-limit", [off]), (False, 0))
+
+    def test_location_moving_stays_closed(self):
+        moved = dict(self.HOLD, latitude=51.89)   # ~1 km away
+        self.assertEqual(self.run_case("per-process-limit", [self.HOLD, moved]), (False, 0))

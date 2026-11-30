@@ -12,13 +12,16 @@ import socket
 import select
 import subprocess
 import sys
+import tempfile
 import threading
+import time
 
 import cv2
 import numpy as np
 from pymobiledevice3 import usbmux
 from pymobiledevice3.exceptions import AlreadyMountedError, InvalidServiceError, NoDeviceConnectedError
 from pymobiledevice3.lockdown import create_using_usbmux
+from pymobiledevice3.services.crash_reports import CrashReportsManager
 from pymobiledevice3.services.mobile_image_mounter import auto_mount
 from pymobiledevice3.services.screenshot import ScreenshotService
 
@@ -28,8 +31,10 @@ SSH_PORT, ZX_PORT = 2222, 16000  # local ports: SSH via usbmux, ZXTouch via an S
 GEOSHIM = "/var/jb/usr/local/bin/geoshim"
 CHAT_CLOSE_TAP = (414, 600)  # middle of the upper half: plain map above the chat field
 PROFILE_BAR = (620, 1715)  # plain white part of the bottom profile bar (828x1792 screen)
-KILLALL = "/var/jb/usr/bin/killall"
-GAME_PROCESS = "Cheapshot"  # only checked; the bot never opens or closes the game
+KILLALL, UIOPEN = "/var/jb/usr/bin/killall", "/var/jb/usr/bin/uiopen"
+GAME_PROCESS, GAME_BUNDLE = "Cheapshot", "co.cheapshot.new"
+# The bot never closes the game, and opens it only after iOS killed it (jetsam, e.g. its 2200 MB
+# memory limit) while GeoShim still holds the location: see farm.reopen_after_ios_kill.
 SSH = ["ssh", "-p", str(SSH_PORT), "-o", "BatchMode=yes", "-o", "ConnectTimeout=5",
        "-o", "ControlMaster=auto", "-o", "ControlPath=~/.ssh/cm-plantbot-%p", "-o", "ControlPersist=120",
        "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=2",  # drop a dead Wi-Fi link fast
@@ -139,6 +144,7 @@ class Device:
         self.shots = None
         self.zx = None
         self.agent = None
+        self.lockdown = None
 
     async def open(self):
         udid = await farm_phone_udid()
@@ -175,6 +181,7 @@ class Device:
             lockdown = await create_using_usbmux(serial=udid)
             self.shots = ScreenshotService(lockdown)
             await self.shots.__aenter__()
+        self.lockdown = lockdown
         self.zx = plant_bot.ZXTouch("127.0.0.1", ZX_PORT)
         size = self.zx.screen_size()
         try:
@@ -212,6 +219,38 @@ class Device:
 
     async def game_running(self):
         return await self._run(f"{KILLALL} -0 {GAME_PROCESS}") == 0
+
+    async def open_game(self):
+        """Start Cheapshot (only called after iOS killed it, see farm.reopen_after_ios_kill)."""
+        await self._run(f"{UIOPEN} --bundleid {GAME_BUNDLE}")
+
+    async def geoshim_status(self):
+        return json.loads(await self._ssh("status", "--json"))
+
+    async def ios_killed_game(self, since):
+        """The reason iOS gave for killing Cheapshot (e.g. "per-process-limit": its memory limit)
+        in a jetsam report written after `since` (epoch seconds), or None. A game closed by the
+        user (swiped away) leaves no such report."""
+        async with CrashReportsManager(self.lockdown) as reports:
+            names = await reports.ls("/", 1)
+            for name in sorted(names, reverse=True):
+                base = os.path.basename(name)
+                if not base.startswith("JetsamEvent-"):
+                    continue
+                try:
+                    written = time.mktime(time.strptime(base[len("JetsamEvent-"):-len(".ips")], "%Y-%m-%d-%H%M%S"))
+                except ValueError:
+                    continue
+                if written < since:
+                    continue
+                with tempfile.TemporaryDirectory() as out:
+                    await reports.pull(out, name, progress_bar=False)
+                    with open(os.path.join(out, base)) as f:
+                        report = json.loads(f.read().split("\n", 1)[1])
+                for p in report.get("processes", []):
+                    if p.get("name") == GAME_PROCESS and p.get("reason"):
+                        return p["reason"]
+        return None
 
     async def position(self):
         st = json.loads(await self._ssh("status", "--json"))
