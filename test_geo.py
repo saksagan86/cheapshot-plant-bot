@@ -155,3 +155,51 @@ class ReopenTests(unittest.TestCase):
     def test_location_moving_stays_closed(self):
         moved = dict(self.HOLD, latitude=51.89)   # ~1 km away
         self.assertEqual(self.run_case("per-process-limit", [self.HOLD, moved]), (False, 0))
+
+
+class GoHomeTests(unittest.TestCase):
+    """--go-home walks on roads to the home point in small steps and stands still there."""
+
+    class FakeDevice:
+        def __init__(self, pos):
+            self.pos, self.moves = pos, []
+
+        async def position(self):
+            return self.pos
+
+        async def move(self, pos, speed, course):
+            self.moves.append((pos, speed))
+            self.pos = pos
+
+        def close(self):
+            pass
+
+    def test_walks_home_without_jumps(self):
+        import asyncio
+        import os
+        import types
+        import farm
+        if not os.path.exists(farm.ROADS):
+            self.skipTest("road data not downloaded (data/, see README)")
+        start, home = (51.9225, 4.47917), (51.9170, 4.4840)
+        dev = self.FakeDevice(start)
+        clock = [0.0]
+        def tick():
+            clock[0] += 1.0
+            return clock[0]
+        async def no_wait(_):
+            pass
+        async def fake_connect():
+            return dev
+        saved = (farm.connect, farm.log, farm.asyncio.sleep, farm.time.monotonic, farm.CONTROLLER)
+        farm.connect, farm.log, farm.asyncio.sleep, farm.time.monotonic, farm.CONTROLLER = (
+            fake_connect, lambda *a: None, no_wait, tick, None)
+        try:
+            args = types.SimpleNamespace(go_home=home, travel="road", home_stop=False)
+            asyncio.run(farm.go_home(args))
+        finally:
+            farm.connect, farm.log, farm.asyncio.sleep, farm.time.monotonic, farm.CONTROLLER = saved
+        self.assertLess(geo.distance_m(dev.pos, home), 2.0)
+        self.assertEqual(dev.moves[-1][1], 0)                    # standing still at the end
+        steps = [geo.distance_m(a[0], b[0]) for a, b in zip(dev.moves, dev.moves[1:])]
+        self.assertLess(max(steps), 2.0 * geo.WALK_KMH_RANGE[1] / 3.6 + 1)   # never a jump

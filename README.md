@@ -163,3 +163,20 @@ the sheet goes away (you closed it, you died, the building is gone) the finger i
 bot waits for you to select another building, then holds Steal on that one. It presses nothing
 else and does not move the player. Stop bot lifts the finger; the phone helper also lifts it if
 the Mac's link drops. Run without the panel: `python steal.py`.
+
+## Go home (panel)
+
+Bot tab → **Home**: save the home point once ("Set home = current position" or "Pick home on
+map"; it is kept only on this Mac in `panel/home.json`, never committed). **Go home** travels
+there on real roads at the chosen speed (walking, running, cycling, fast cycling, or by car on
+car roads at the speed limits) and stands still at the door; a running bot is stopped first.
+Ticked "When home: close Cheapshot and turn GeoShim off" makes the phone show its real location
+afterwards. Nothing is pressed on the way. Without the panel: `python farm.py --go-home LAT,LON
+[--travel car] [--speed-min 17 --speed-max 23]`.
+
+## GPS jitter while standing
+
+GeoShim lets the point wander a little while the player stands, like real GPS (`JitterMetres`,
+sigma per axis, slowly drifting over ~8 s). The panel's **GPS jitter** setting changes it on the
+phone right away: off, 0.15, 0.3 or 0.6 m (the old value). Bigger values look like the
+character shaking.

@@ -4,7 +4,7 @@
 // route API, so every location change goes through one place and shows on the map.
 import http from 'node:http';
 import { readFile } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
@@ -29,6 +29,32 @@ const BOT_PYTHON = process.env.PLANTBOT_PYTHON ||
   [FARM_DIR + '.venv/bin/python', FARM_DIR + '../bot/.venv/bin/python'].find(p => existsSync(p)) || 'python3';
 const BOT_MODES = { 'farm-auto': 'auto', 'farm-empty': 'empty', 'farm-upgrade': 'upgrade' };
 const HOLD_STEAL = 'steal-hold';   // steal.py: keeps Steal pressed on the building you selected
+const GO_HOME = 'go-home';         // farm.py --go-home: travel to the saved home point and stand there
+const HOME_FILE = new URL('./home.json', import.meta.url);   // local only, never committed (.gitignore)
+function readHome() {
+  try { return JSON.parse(readFileSync(HOME_FILE, 'utf8')); } catch { return null; }
+}
+// GeoShim's "real GPS" wander while standing (JitterMetres, sigma per axis): read/written in its
+// prefs file on the phone, then the tweak is told to reload them (what the geoshim CLI does).
+const JITTER_PY = [
+  'import ctypes, os, plistlib, sys',
+  "p = '/var/jb/var/mobile/Library/Preferences/xyz.regulad.geoshim.plist'",
+  "d = plistlib.load(open(p, 'rb'))",
+  'if len(sys.argv) > 1:',
+  "    d['JitterMetres'] = float(sys.argv[1])",
+  "    open(p + '.tmp', 'wb').write(plistlib.dumps(d)); os.replace(p + '.tmp', p)",
+  "    ctypes.CDLL(None).notify_post(b'xyz.regulad.geoshim/prefsChanged')",
+  "print(d.get('JitterMetres', 0.6))"
+].join('\n');
+function geoshimJitter(metres) {
+  const argv = ['/usr/bin/python3', '-c', JITTER_PY];
+  if (metres !== undefined) argv.push(numeric(metres, 0, 5, 'jitter'));
+  return enqueueTask(async () => {
+    const r = await rawSSH(argv);
+    if (r.code !== 0) throw Error('jitter: ' + (r.stderr || r.code));
+    return Number(r.stdout.trim());
+  });
+}
 let lastDryFix = null;
 
 if (!Number.isInteger(PORT) || PORT < 1024 || PORT > 65535) throw Error('Invalid GEOSHIM_PORT');
@@ -230,20 +256,28 @@ function botLog(line) {
   if (bot.log.length > 200) bot.log.splice(0, bot.log.length - 200);
 }
 function botRunning() { return Boolean(bot.child); }
-function startBot(mode, speedRange, driveTo, driveAfterMin, stopAfterDrive) {
+function startBot(mode, speedRange, driveTo, driveAfterMin, stopAfterDrive, travel, homeStop) {
   if (botRunning()) throw Error('A bot is already running; stop it first');
-  if (!BOT_MODES[mode] && mode !== HOLD_STEAL) throw Error('Unknown bot mode');
+  if (!BOT_MODES[mode] && mode !== HOLD_STEAL && mode !== GO_HOME) throw Error('Unknown bot mode');
   if (activeRoute()) throw Error('Cancel the active route first');
   const args = mode === HOLD_STEAL ? ['-u', 'steal.py']
-    : ['-u', 'farm.py', '--mode', BOT_MODES[mode], '--controller', 'http://' + HOST + ':' + PORT];
+    : ['-u', 'farm.py', '--controller', 'http://' + HOST + ':' + PORT];
+  if (BOT_MODES[mode]) args.push('--mode', BOT_MODES[mode]);
+  if (mode === GO_HOME) {
+    const home = readHome();
+    if (!home) throw Error('Set your home point first');
+    coord(home.lat, home.lon);
+    args.push('--go-home', home.lat + ',' + home.lon, '--travel', travel === 'car' ? 'car' : 'road');
+    if (homeStop === true) args.push('--home-stop');
+  }
   bot.speedRange = null;
-  if (mode !== HOLD_STEAL && Array.isArray(speedRange)) {
+  if (mode !== HOLD_STEAL && !(mode === GO_HOME && travel === 'car') && Array.isArray(speedRange)) {
     const [lo, hi] = speedRange;
     numeric(lo, 1, 60, 'bot speed'); numeric(hi, lo, 60, 'bot speed');
     args.push('--speed-min', String(lo), '--speed-max', String(hi));
     bot.speedRange = [lo, hi];
   }
-  if (mode !== HOLD_STEAL && Array.isArray(driveTo)) {   // once: drive there by car after driveAfterMin minutes, then farm
+  if (BOT_MODES[mode] && Array.isArray(driveTo)) {   // once: drive there by car after driveAfterMin minutes, then farm
     const [lat, lon] = driveTo;
     numeric(lat, -90, 90, 'drive latitude'); numeric(lon, -180, 180, 'drive longitude');
     args.push('--drive-to', lat + ',' + lon);
@@ -401,13 +435,30 @@ http.createServer(async (req, res) => {
       return respond(res, 200, {
         running: botRunning(), mode: bot.mode, startedAt: bot.startedAt,
         position: bot.position, enabled: bot.enabled, log: bot.log.slice(-40), speedRange: bot.speedRange,
-        modes: [...Object.keys(BOT_MODES), HOLD_STEAL]
+        modes: [...Object.keys(BOT_MODES), HOLD_STEAL, GO_HOME]
       });
     }
     if (req.method === 'POST' && path === '/api/bot/start') {
       const body = await jsonBody(req);
-      startBot(body.mode, body.speedRange, body.driveTo, body.driveAfterMin, body.stopAfterDrive);
+      startBot(body.mode, body.speedRange, body.driveTo, body.driveAfterMin, body.stopAfterDrive,
+               body.travel, body.homeStop);
       return respond(res, 200, { ok: true });
+    }
+    if (req.method === 'GET' && path === '/api/home') {
+      return respond(res, 200, { ok: true, home: readHome() });
+    }
+    if (req.method === 'POST' && path === '/api/home') {
+      const body = await jsonBody(req);
+      const home = coord(body.lat, body.lon);
+      writeFileSync(HOME_FILE, JSON.stringify(home));
+      return respond(res, 200, { ok: true, home });
+    }
+    if (req.method === 'GET' && path === '/api/jitter') {
+      return respond(res, 200, { ok: true, metres: await geoshimJitter() });
+    }
+    if (req.method === 'POST' && path === '/api/jitter') {
+      const body = await jsonBody(req);
+      return respond(res, 200, { ok: true, metres: await geoshimJitter(body.metres) });
     }
     if (req.method === 'POST' && path === '/api/bot/stop') {
       await stopBot();

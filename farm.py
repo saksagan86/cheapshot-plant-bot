@@ -296,19 +296,7 @@ async def walk(dev, graph, start, goal, dry_run, world=None):
         return start
     if CONTROLLER:
         return await walk_via_panel(start, points)
-    w = geo.Walker(start, points)
-    cruise = geo.Cruise()
-    last = time.monotonic()
-    while not w.done:
-        await asyncio.sleep(geo.TICK_SEC)
-        now = time.monotonic()
-        dt = max(0.0, min(now - last, 2.0))
-        last = now
-        speed = cruise.step(dt) / 3.6
-        course = w.step(speed * dt)
-        await dev.move(w.pos, speed, course if course >= 0 else -1)
-    await dev.move(w.pos, 0, -1)  # arrived: stand still
-    return w.pos
+    return await _walk_points(dev, start, points)
 
 
 REOPEN = True            # --no-reopen: never open the game, also not after iOS killed it
@@ -677,7 +665,68 @@ async def connect():
             await asyncio.sleep(5)
 
 
+HOME_LAST_LEG_M = 150   # the last bit from the nearest road to the home point, in a straight line
+
+
+async def go_home(args):
+    """Travel home on real roads and stand there: on foot/bike through the panel at the chosen
+    speed range, or by car (geo.Drive speeds). Presses nothing. With --home-stop, then close
+    Cheapshot and turn GeoShim off (through the panel, which closes the game first)."""
+    home = args.go_home
+    dev = await connect()
+    try:
+        pos = await dev.position()
+        log(f"going home: {geo.distance_m(pos, home) / 1000:.1f} km in a straight line, by "
+            + ("car" if args.travel == "car" else f"road at {geo.WALK_KMH_RANGE[0]:.0f}-{geo.WALK_KMH_RANGE[1]:.0f} km/h"))
+        if args.travel == "car":
+            pos = await drive(dev, geo.CarGraph(CARS), pos, home)
+            geo.WALK_KMH_RANGE, geo.WALK_KMH = (8.0, 12.0), 10.0   # the last bit from the parking spot
+        else:
+            graph = geo.RoadGraph(ROADS)
+            start_node = graph.nearest(pos, START_MAX_M)
+            points = graph.route(pos, home, start_node=start_node) if start_node is not None else None
+            if not points:
+                log("no road route home found from here: staying put")
+                return
+            log(f"walking {geo.distance_m(pos, points[0]) + geo.path_length(points):.0f} m on roads")
+            pos = await (walk_via_panel(pos, points) if CONTROLLER else _walk_points(dev, pos, points))
+        left = geo.distance_m(pos, home)
+        if 1.0 < left <= HOME_LAST_LEG_M:
+            pos = await (walk_via_panel(pos, [home]) if CONTROLLER else _walk_points(dev, pos, [home]))
+        elif left > HOME_LAST_LEG_M:
+            log(f"the nearest road ends {left:.0f} m from home: stopping on the road")
+        await dev.move(pos, 0, -1)
+        log("home: standing still here")
+        if args.home_stop:
+            if CONTROLLER:
+                await asyncio.to_thread(_panel, "/api/stop", {})
+                log("closed Cheapshot and turned GeoShim off: the phone shows its real location again")
+            else:
+                log("--home-stop needs the panel: GeoShim stays on")
+    finally:
+        dev.close()
+
+
+async def _walk_points(dev, start, points):
+    """Step GeoShim along points at the walking speed range (without the panel)."""
+    w = geo.Walker(start, points)
+    cruise = geo.Cruise()
+    last = time.monotonic()
+    while not w.done:
+        await asyncio.sleep(geo.TICK_SEC)
+        now = time.monotonic()
+        dt = max(0.0, min(now - last, 2.0))
+        last = now
+        speed = cruise.step(dt) / 3.6
+        course = w.step(speed * dt)
+        await dev.move(w.pos, speed, course if course >= 0 else -1)
+    await dev.move(w.pos, 0, -1)
+    return w.pos
+
+
 async def main(args):
+    if args.go_home:
+        return await go_home(args)
     graph = geo.RoadGraph(ROADS)
     dev = await connect()
     pos = await dev.position()
@@ -822,6 +871,12 @@ if __name__ == "__main__":
                     help="also press Capture all (takes other players' faded buildings; they are notified)")
     ap.add_argument("--stop-after-drive", action="store_true",
                     help="after the drive, stop there instead of farming (e.g. to visit home)")
+    ap.add_argument("--go-home", type=lambda s: tuple(float(x) for x in s.split(",")),
+                    help="LAT,LON: only travel there on roads and stand still (no farming)")
+    ap.add_argument("--travel", choices=("road", "car"), default="road",
+                    help="--go-home: road = at the --speed-min/max range, car = car roads and speeds")
+    ap.add_argument("--home-stop", action="store_true",
+                    help="--go-home: when there, close Cheapshot and turn GeoShim off (needs the panel)")
     args = ap.parse_args()
     if args.speed_min and args.speed_max and 1 <= args.speed_min <= args.speed_max <= 60:
         geo.WALK_KMH_RANGE = (args.speed_min, args.speed_max)

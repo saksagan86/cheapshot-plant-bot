@@ -84,6 +84,7 @@
               <option value="farm-auto">Farm – auto (empty spots first, then low-level plants)</option>
               <option value="farm-empty">Farm – empty spots only</option>
               <option value="farm-upgrade">Farm – upgrade low-level plants only</option>
+              <option value="go-home" hidden>Going home</option>
               <option value="steal-hold">Hold Steal – keep Steal pressed on the building I select (no walking)</option>
             </select>
             <label for="botSpeed">Bot speed:</label>
@@ -98,6 +99,32 @@
               <button id="botStop" disabled>Stop bot</button>
             </div>
             <p class="small" id="botState">No bot running.</p>
+          </fieldset>
+          <fieldset><legend>Home</legend>
+            <p class="small" id="homeState">No home point set.</p>
+            <div class="actions">
+              <button id="homeHere">Set home = current position</button>
+              <button id="homePick">Pick home on map</button>
+            </div>
+            <label for="homeTravel">Go home by:</label>
+            <select id="homeTravel">
+              <option value="4-6">Walking — 4–6 km/h</option>
+              <option value="8-12">Running — 8–12 km/h</option>
+              <option value="17-23" selected>Cycling — 17–23 km/h</option>
+              <option value="22-28">Fast cycling — 22–28 km/h</option>
+              <option value="car">Car — car roads, at the speed limits</option>
+            </select>
+            <label class="small"><input type="checkbox" id="homeStop"> When home: close Cheapshot and turn GeoShim off</label>
+            <div class="actions"><button class="primary" id="goHome">Go home</button></div>
+          </fieldset>
+          <fieldset><legend>GPS jitter while standing</legend>
+            <select id="jitter">
+              <option value="0">Off — dead still</option>
+              <option value="0.15">0.15 m — barely moves</option>
+              <option value="0.3">0.3 m — calm</option>
+              <option value="0.6">0.6 m — the old setting</option>
+            </select>
+            <p class="small" id="jitterNote">Like real GPS, the point wanders a little around where the player stands.</p>
           </fieldset>
           <fieldset><legend>Speed</legend>
             <div class="speedbox sunken"><span id="liveNote">standing</span><b><span id="liveSpeed">0.0</span> km/h</b></div>
@@ -476,6 +503,11 @@
           : 'Pin mode OFF. Your route pins are saved.';
       };
       map.on('click', event => {
+        if (homePickMode) {
+          homePickMode = false; byId('map').classList.remove('pin-mode');
+          void setHome(event.latlng.lat, event.latlng.lng);
+          return;
+        }
         if (pinMode || event.originalEvent?.shiftKey) {
           if (autopilot || starting || stopping || finishing || waypoints.length >= 100) {
             status.textContent = 'Cannot add pins during a route or transition (maximum 100 pins).';
@@ -800,6 +832,56 @@
         byId('botState').textContent = 'Stopping bot…';
         try { await api('/api/bot/stop', {}); } catch (e) { status.textContent = 'Bot stop failed: ' + e.message; }
         await pollBot();
+      };
+      // ---- Home ---------------------------------------------------------------------------
+      let homePickMode = false;
+      const homeMarker = L.circleMarker([0, 0], {
+        radius: 8, color: '#ffffff', weight: 3, fillColor: '#008000', fillOpacity: 1
+      }).bindTooltip('Home', { direction: 'top' });
+      function showHome(home) {
+        if (!home) { byId('homeState').textContent = 'No home point set.'; homeMarker.remove(); return; }
+        byId('homeState').textContent = 'Home: ' + home.lat.toFixed(5) + ', ' + home.lon.toFixed(5) +
+          ' (green dot on the map)';
+        homeMarker.setLatLng([home.lat, home.lon]).addTo(map);
+      }
+      async function setHome(hlat, hlon) {
+        try { showHome((await api('/api/home', { lat: hlat, lon: hlon })).home); status.textContent = 'Home point saved.'; }
+        catch (e) { status.textContent = 'Saving home failed: ' + e.message; }
+      }
+      byId('homeHere').onclick = () => setHome(lat, lon);
+      byId('homePick').onclick = () => {
+        if (pinMode) setPinMode(false);
+        homePickMode = true; byId('map').classList.add('pin-mode');
+        status.textContent = 'Click the map where home is.';
+      };
+      byId('goHome').onclick = async () => {
+        try {
+          if (botRunning) {
+            if (!confirm('A bot is running. Stop it and go home?')) return;
+            byId('botState').textContent = 'Stopping bot…';
+            await api('/api/bot/stop', {});
+          }
+          const t = byId('homeTravel').value;
+          const body = { mode: 'go-home', travel: t === 'car' ? 'car' : 'road', homeStop: byId('homeStop').checked };
+          if (t !== 'car') body.speedRange = t.split('-').map(Number);
+          await api('/api/bot/start', body);
+          setPinMode(false); await pollBot();
+        } catch (e) { status.textContent = 'Go home failed: ' + e.message; }
+      };
+      api('/api/home').then(r => showHome(r.home)).catch(() => {});
+      // ---- GPS jitter (GeoShim's wander while standing) -----------------------------------
+      function showJitter(m) {
+        const sel = byId('jitter');
+        if (![...sel.options].some(o => Number(o.value) === m)) sel.add(new Option(m + ' m', String(m)));
+        sel.value = [...sel.options].find(o => Number(o.value) === m).value;
+      }
+      api('/api/jitter').then(r => showJitter(r.metres)).catch(() => {
+        byId('jitterNote').textContent = 'Could not read the jitter from the phone.';
+      });
+      byId('jitter').onchange = async e => {
+        try { showJitter((await api('/api/jitter', { metres: Number(e.target.value) })).metres);
+              byId('jitterNote').textContent = 'Saved on the phone; applies right away.'; }
+        catch (err) { byId('jitterNote').textContent = 'Could not set it: ' + err.message; }
       };
       // Where the phone really is. If GeoShim is already on, adopt that point and treat the
       // session as started: WASD carries on from there, and picking a new start point needs
