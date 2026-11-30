@@ -2,6 +2,9 @@
 # Double-click to start the Cheapshot control panel (map, WASD, pins, autopilot and the bots).
 # It reaches the phone over USB or Wi-Fi through a usbmux forward of SSH on local port 2222.
 cd "$(dirname "$0")"
+# After a Mac restart the SSH agent is empty: load the key's passphrase saved in the Keychain
+# (no prompt), else GeoShim/SSH logins fail with "Permission denied (publickey)".
+ssh-add -l >/dev/null 2>&1 || ssh-add --apple-load-keychain >/dev/null 2>&1
 PY=python3
 [ -x ../.venv/bin/python ] && PY=../.venv/bin/python
 [ -x ../../bot/.venv/bin/python ] && PY=../../bot/.venv/bin/python
