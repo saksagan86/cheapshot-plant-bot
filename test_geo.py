@@ -74,3 +74,25 @@ class DriveTests(unittest.TestCase):
         self.assertEqual(geo.car_speed_range({"highway": "motorway", "maxspeed": "100"}), (100, 120))
         self.assertEqual(geo.car_speed_range({"highway": "residential"}), (20, 30))
         self.assertEqual(geo.car_speed_range({"highway": "primary", "maxspeed": "50"}), (40, 50))
+
+
+class ForeignTests(unittest.TestCase):
+    def test_overlap(self):
+        import farm
+        self.assertAlmostEqual(farm.overlap(0), 1.0)
+        self.assertEqual(farm.overlap(2 * farm.RING_M), 0.0)
+        self.assertTrue(0 < farm.overlap(farm.RING_M) < 0.5)
+
+    def test_mostly_foreign(self):
+        import farm
+        self.assertTrue(farm.mostly_foreign(13, 2))     # 2 mushrooms ours, faded cacti theirs
+        self.assertFalse(farm.mostly_foreign(13, 11))   # ours: nearly all upgrade
+        self.assertFalse(farm.mostly_foreign(4, 0))     # too few plants to judge
+
+    def test_foreign_circle_not_counted(self):
+        import farm
+        w = farm.World((51.9, 4.5))
+        w.samples = [(0.0, 0.0, 13.0, 13.0), (400.0, 0.0, 13.0, 13.0)]
+        w.mark_foreign((51.9, 4.5))
+        self.assertEqual(w.plants_in(0, 0), 0)
+        self.assertEqual(w.plants_in(400, 0), 13)

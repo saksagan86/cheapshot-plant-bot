@@ -37,6 +37,11 @@ The panel code comes from GeoShim's controller and stays under its license (AGPL
 | `empty` | the emptiest ring nearby, the most room for Build all |
 | `upgrade` | the ring with the most low-level plants (🌵🌻🌹🌺🍄🌳🌲🎄) to push up to 🗿 |
 
+Faded plants of other players (neglected, capturable) look like low-level plants but only upgrade
+after Capture all, which is off. So after ~35 s of Up! the bot compares the upgrade bars with the
+low-level plants in the circle: when fewer than ~30% show a bar, it moves on and doesn't count that
+circle's plants again.
+
 🗿 and everything above it (mountains, castles) is gray and left alone; low-level plants are
 told apart by colour. More modes can be added in `World.next_spot`.
 

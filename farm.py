@@ -46,6 +46,9 @@ SPOT_MAX_MIN = 30        # never stay longer than this at one spot
 FEW_BARS = 2             # at most this many plants still upgrading for FEW_WINDOW_SEC...
 FEW_WINDOW_SEC = 60      # ...after at least FEW_PEAK were going at once: leave the stragglers
 FEW_PEAK = 5
+FOREIGN_CHECK_SEC = 35   # after this long pressing Up!, compare upgrade bars with the plants here:
+FOREIGN_SHARE = 0.3      # fewer bars than this share of the low-level plants = most aren't ours
+FOREIGN_MIN_PLANTS = 6   # (faded plants of other players; without Capture all they never upgrade)
 BUILD_CHECK_FREE = 6     # with this many free places or more, check that Build all filled them
 CAMERA_SETTLE = 5.0      # the camera re-centres on the player a few seconds after it stops
 RING_PX_OK = (200, 300)  # zoom the map so the small circle is about this big (normal zoom: 309 px)
@@ -61,6 +64,13 @@ def log(*a):
         f.write(line + "\n")
 
 
+def overlap(d, r=RING_M):
+    """Share of a small circle covered by another one whose centre is d metres away."""
+    if d >= 2 * r:
+        return 0.0
+    return (2 * r * r * math.acos(d / (2 * r)) - d / 2 * math.sqrt(4 * r * r - d * d)) / (math.pi * r * r)
+
+
 class World:
     """What has been seen so far, in metres east/north of where the run started."""
 
@@ -70,6 +80,7 @@ class World:
         # circle centred there, sampled every ~half circle over all the map seen so far
         self.samples = []
         self.visited = []    # (east, north) of spots done or rejected
+        self.foreign = []    # (east, north) of circles whose plants did not upgrade: other players'
         self.last = None     # (pos, view, water mask) of the latest measured screenshot
 
     def add_view(self, pos, img):
@@ -110,7 +121,7 @@ class World:
         for o in self.samples:
             d = math.hypot(o[0] - pe, o[1] - pn)
             if d < 2 * r:
-                shared = (2 * r * r * math.acos(d / (2 * r)) - d / 2 * math.sqrt(4 * r * r - d * d)) / (math.pi * r * r)
+                shared = overlap(d, r)
                 full = screen.CAPACITY * shared + o[2] * (1 - shared)
                 o = (o[0], o[1], max(o[2], full), o[3])
             out.append(o)
@@ -122,9 +133,17 @@ class World:
         return UNKNOWN_CROWDING if o is None else max(o[2], o[3])
 
     def plants_in(self, e, n):
-        """Estimated low-level plants in a small circle centred at (e, n) (unseen: none)."""
+        """Estimated low-level plants in a small circle centred at (e, n) (unseen: none). The
+        part shared with a circle found to hold other players' plants doesn't count."""
         o = self._nearest(e, n)
-        return 0 if o is None else round(o[3])
+        if o is None:
+            return 0
+        theirs = max((overlap(math.hypot(fe - e, fn - n)) for fe, fn in self.foreign), default=0.0)
+        return round(o[3] * (1 - theirs))
+
+    def mark_foreign(self, pos):
+        """The low-level plants around pos did not upgrade: faded plants of other players."""
+        self.foreign.append(geo.local_m(self.origin, pos))
 
     def crosses_water(self, a, b):
         """True if the straight line a -> b runs over water on the latest screenshot (~10 m of
@@ -497,7 +516,12 @@ async def drive(dev, cars, start, dest):
     return pos
 
 
-async def farm_here(dev, deadline=None):
+def mostly_foreign(plants, peak, rng=None):
+    """True when far fewer plants show an upgrade bar than there are low-level plants here."""
+    return plants >= FOREIGN_MIN_PLANTS and peak < max(3, FOREIGN_SHARE * plants)
+
+
+async def farm_here(dev, deadline=None, plants=0, result=None):
     """Upgrade all until no yellow bar shows up any more (Capture/Build all were done on arrival).
 
     Pressing and looking run side by side: a screenshot takes 3-4 s over Wi-Fi, so waiting for
@@ -549,6 +573,12 @@ async def farm_here(dev, deadline=None):
                 busy += 1
                 last_bar = now
                 peak = max(peak, len(bars))
+            if now - t0 > FOREIGN_CHECK_SEC and state["presses"] >= 4 and mostly_foreign(plants, peak):
+                log(f"only {peak} of ~{plants} low-level plants upgrade here: the rest are other players' "
+                    "(faded; Capture all is off), moving on")
+                if result is not None:
+                    result["foreign"] = True
+                break
             recent.append((now, len(bars)))
             recent = [(t, n) for t, n in recent if now - t <= FEW_WINDOW_SEC]
             # Almost everything is maxed and only one or two plants are still going up: not
@@ -636,7 +666,8 @@ async def main(args):
                 if skip:
                     log(f"little to do here (work ~{work(here, plants_here):.0f}), moving on")
                 elif not args.dry_run:
-                    if await farm_here(dev, drive_at):
+                    outcome = {}
+                    if await farm_here(dev, drive_at, plants_here, outcome):
                         idle = 0
                     else:
                         idle += 1
@@ -644,6 +675,8 @@ async def main(args):
                             log("8 spots in a row with nothing to build or upgrade: out of money? stopping")
                             break
                     world.add_view(pos, await map_view(dev))
+                    if outcome.get("foreign"):
+                        world.mark_foreign(pos)
                 world.visited.append(geo.local_m(world.origin, pos))
                 if not args.dry_run:
                     world.mark_full(pos)   # Build all just filled this circle, whatever the screen says
