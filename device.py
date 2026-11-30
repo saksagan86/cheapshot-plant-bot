@@ -49,6 +49,9 @@ m = types.ModuleType("plant_bot")
 exec(json.loads(sys.stdin.readline()), m.__dict__)
 zx = m.ZXTouch("127.0.0.1", 6000)
 print(json.dumps({"ok": True}), flush=True)
+import signal
+signal.signal(signal.SIGHUP, lambda *_: sys.exit(0))   # SSH dropped: still run the finally below
+signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
 held = None   # a finger kept down by "down" (hold Steal); lifted on "up" and when the Mac goes away
 try:
     for line in sys.stdin:
