@@ -186,5 +186,6 @@ the player stayed exactly in place for 35 s; with GeoShim on, 0.15 m moved the m
 and 0.6 m up to ~97 px, 0 m not at all. But the game has a `ContinuousSameLocationChecker`
 (fields `lastLocation`, `sameLocationsCount`, `isAnalyticsEventSent`; switched by the remote
 setting `shouldCheckSameContinuousMoves`) that counts identical fixes in a row and reports
-them once. So the recommended setting is **0.02 m**: no two fixes are the same, and the wander
-(millimetres per second) is far below a pixel at the normal zoom.
+them once. How it compares is not visible (the binary is stripped), so the recommended setting
+is **0.07 m**: fixes differ by a few cm every second (so they differ even if the game rounds to
+6 decimals, ~10 cm), and the ±15 cm wander is ~0.3 px at the normal zoom (2 px/m).

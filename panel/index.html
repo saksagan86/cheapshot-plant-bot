@@ -120,12 +120,13 @@
           <fieldset><legend>GPS jitter while standing</legend>
             <select id="jitter">
               <option value="0">Off — exactly the same point every second (the game counts those)</option>
-              <option value="0.02">0.02 m — looks dead still, but no two fixes are the same (recommended)</option>
+              <option value="0.02">0.02 m — looks dead still, no two fixes are the same</option>
+              <option value="0.07">0.07 m — still invisible at normal zoom, fixes differ by cm (recommended)</option>
               <option value="0.15">0.15 m — barely moves</option>
               <option value="0.3">0.3 m — calm</option>
               <option value="0.6">0.6 m — the old setting</option>
             </select>
-            <p class="small" id="jitterNote">A real iPhone lying still kept the player in place (measured). The game counts identical fixes in a row (ContinuousSameLocationChecker), so 0.02 m keeps them all different without visible sway.</p>
+            <p class="small" id="jitterNote">A real iPhone lying still kept the player in place (measured). The game counts identical fixes in a row (ContinuousSameLocationChecker), so 0.07 m keeps them all different (even if the game rounds to ~10 cm) without visible sway at normal zoom.</p>
           </fieldset>
           <fieldset><legend>Speed</legend>
             <div class="speedbox sunken"><span id="liveNote">standing</span><b><span id="liveSpeed">0.0</span> km/h</b></div>
