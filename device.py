@@ -16,7 +16,8 @@ import threading
 
 import cv2
 import numpy as np
-from pymobiledevice3.exceptions import AlreadyMountedError, InvalidServiceError
+from pymobiledevice3 import usbmux
+from pymobiledevice3.exceptions import AlreadyMountedError, InvalidServiceError, NoDeviceConnectedError
 from pymobiledevice3.lockdown import create_using_usbmux
 from pymobiledevice3.services.mobile_image_mounter import auto_mount
 from pymobiledevice3.services.screenshot import ScreenshotService
@@ -101,6 +102,29 @@ class PhoneAgent:
         self.proc.terminate()
 
 
+FARM_PHONE = "iPhone12,1"   # the farm phone is an iPhone 11 (iOS 15.5, jailbroken)
+_udid = None
+
+
+async def farm_phone_udid():
+    """The farm phone's UDID among the devices the Mac sees. Other iPhones paired with this Mac
+    on the same Wi-Fi (seen: an iPhone 15 Pro) are never used: without this the first device in
+    the list was taken, and when the iPhone 11 dropped off the bot turned to the other phone."""
+    global _udid
+    devices = await usbmux.list_devices()
+    if _udid and any(d.serial == _udid for d in devices):
+        return _udid
+    for d in devices:
+        try:
+            lockdown = await create_using_usbmux(serial=d.serial, autopair=False)
+            if lockdown.product_type == FARM_PHONE:
+                _udid = d.serial
+                return _udid
+        except Exception:
+            continue
+    raise NoDeviceConnectedError(f"the farm phone ({FARM_PHONE}, iPhone 11) is not connected")
+
+
 def _port_open(port):
     try:
         socket.create_connection(("127.0.0.1", port), timeout=1).close()
@@ -117,9 +141,10 @@ class Device:
         self.agent = None
 
     async def open(self):
+        udid = await farm_phone_udid()
         if not _port_open(SSH_PORT):
             self.forwarders.append(subprocess.Popen(
-                [sys.executable, "-m", "pymobiledevice3", "usbmux", "forward", str(SSH_PORT), "22"],
+                [sys.executable, "-m", "pymobiledevice3", "usbmux", "forward", "--serial", udid, str(SSH_PORT), "22"],
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
             for _ in range(20):
                 if _port_open(SSH_PORT):
@@ -135,7 +160,7 @@ class Device:
                 if _port_open(ZX_PORT):
                     break
                 await asyncio.sleep(0.5)
-        lockdown = await create_using_usbmux()
+        lockdown = await create_using_usbmux(serial=udid)
         try:
             self.shots = ScreenshotService(lockdown)
             await self.shots.__aenter__()
@@ -147,7 +172,7 @@ class Device:
                 await auto_mount(lockdown)
             except AlreadyMountedError:
                 pass
-            lockdown = await create_using_usbmux()
+            lockdown = await create_using_usbmux(serial=udid)
             self.shots = ScreenshotService(lockdown)
             await self.shots.__aenter__()
         self.zx = plant_bot.ZXTouch("127.0.0.1", ZX_PORT)
@@ -235,3 +260,11 @@ class Device:
                 self.agent.close()
                 self.agent = None
         return getattr(plant_bot, fn)(self.zx, *args)
+
+
+if __name__ == "__main__":   # `python device.py udid`: the farm phone's UDID, for the shell scripts
+    if sys.argv[1:] == ["udid"]:
+        try:
+            print(asyncio.run(farm_phone_udid()))
+        except NoDeviceConnectedError as e:
+            sys.exit(str(e))

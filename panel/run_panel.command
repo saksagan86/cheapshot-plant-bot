@@ -9,7 +9,9 @@ PY=python3
 [ -x ../.venv/bin/python ] && PY=../.venv/bin/python
 [ -x ../../bot/.venv/bin/python ] && PY=../../bot/.venv/bin/python
 if ! nc -z 127.0.0.1 2222 2>/dev/null; then
-  "$PY" -m pymobiledevice3 usbmux forward 2222 22 >/dev/null 2>&1 &
+  # only to the farm phone (iPhone 11), never another iPhone paired with this Mac
+  UDID=$(cd .. && "$PY" device.py udid) || { echo "$UDID"; read -r -p "Connect the iPhone 11, then press Enter "; UDID=$(cd .. && "$PY" device.py udid); }
+  "$PY" -m pymobiledevice3 usbmux forward --serial "$UDID" 2222 22 >/dev/null 2>&1 &
   FWD=$!
   trap 'kill $FWD 2>/dev/null' EXIT
   sleep 2
