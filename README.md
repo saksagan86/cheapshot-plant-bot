@@ -154,3 +154,12 @@ Tests (no phone needed): `python3 -m unittest test_plant_bot`.
 ## Reference images
 
 `images/` has the chat bubble, 📍 Build all and Up! buttons cut from an iPhone 11 screenshot.
+
+## Hold Steal (panel mode)
+
+Bot tab → Mode → **Hold Steal**, then Start bot. Tap a building yourself; while its
+Attack | Steal sheet is open the bot keeps a finger on **Steal** (each tick steals again). When
+the sheet goes away (you closed it, you died, the building is gone) the finger is lifted and the
+bot waits for you to select another building, then holds Steal on that one. It presses nothing
+else and does not move the player. Stop bot lifts the finger; the phone helper also lifts it if
+the Mac's link drops. Run without the panel: `python steal.py`.

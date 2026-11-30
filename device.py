@@ -49,19 +49,33 @@ m = types.ModuleType("plant_bot")
 exec(json.loads(sys.stdin.readline()), m.__dict__)
 zx = m.ZXTouch("127.0.0.1", 6000)
 print(json.dumps({"ok": True}), flush=True)
-for line in sys.stdin:
-    try:
-        c = json.loads(line)
-        a = [tuple(x) if isinstance(x, list) else x for x in c.get("args", [])]
-        if c["fn"] == "size":
-            r = zx.screen_size()
-        elif c["fn"] in ("drag", "tap", "pinch"):
-            r = getattr(m, c["fn"])(zx, *a)
-        else:
-            raise ValueError("unknown " + c["fn"])
-        print(json.dumps({"ok": True, "r": r}), flush=True)
-    except Exception as e:
-        print(json.dumps({"ok": False, "e": repr(e)}), flush=True)
+held = None   # a finger kept down by "down" (hold Steal); lifted on "up" and when the Mac goes away
+try:
+    for line in sys.stdin:
+        try:
+            c = json.loads(line)
+            a = [tuple(x) if isinstance(x, list) else x for x in c.get("args", [])]
+            r = None
+            if c["fn"] == "size":
+                r = zx.screen_size()
+            elif c["fn"] in ("drag", "tap", "pinch"):
+                r = getattr(m, c["fn"])(zx, *a)
+            elif c["fn"] == "down":
+                if held is None:
+                    zx.touch(m.DOWN, *a[0], finger=9)
+                    held = a[0]
+            elif c["fn"] == "up":
+                if held is not None:
+                    zx.touch(m.UP, *held, finger=9)
+                    held = None
+            else:
+                raise ValueError("unknown " + c["fn"])
+            print(json.dumps({"ok": True, "r": r}), flush=True)
+        except Exception as e:
+            print(json.dumps({"ok": False, "e": repr(e)}), flush=True)
+finally:
+    if held is not None:
+        zx.touch(m.UP, *held, finger=9)
 """
 
 
@@ -283,6 +297,17 @@ class Device:
         """Tap the map in the upper half, which closes the chat field and its keyboard. Only
         called while screen.chat_open() sees it."""
         self._do("tap", CHAT_CLOSE_TAP)
+
+    def hold(self, point):
+        """Put a finger down at `point` and keep it there until release() (the bot's
+        Steal hold). Needs the phone helper: it lifts the finger itself if the Mac goes away."""
+        if not self.agent:
+            raise RuntimeError("holding needs the phone gesture helper (it lifts the finger if the link drops)")
+        self.agent.call("down", point)
+
+    def release(self):
+        if self.agent:
+            self.agent.call("up")
 
     def gesture(self, action):
         """Hold the chat bubble, slide to 📍 Build all or Up! (Upgrade all), let go."""

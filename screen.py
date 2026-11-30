@@ -313,3 +313,15 @@ def plants(img, v):
             continue
         out.append((x, y))
     return out
+
+
+# Bottom sheet of a selected building (Attack | Steal): the yellow Steal button.
+STEAL_BUTTON = (615, 1590)
+STEAL_AREA = (1545, 1640, 440, 790)   # y0, y1, x0, x1
+
+
+def steal_button(img):
+    """True when the yellow Steal button is on screen (a building is selected)."""
+    y0, y1, x0, x1 = STEAL_AREA
+    hsv = cv2.cvtColor(img[y0:y1, x0:x1], cv2.COLOR_BGR2HSV)
+    return (cv2.inRange(hsv, (16, 110, 130), (32, 255, 255)) > 0).mean() > 0.5

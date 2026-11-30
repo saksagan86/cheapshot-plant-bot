@@ -28,6 +28,7 @@ const FARM_DIR = fileURLToPath(new URL('..', import.meta.url));
 const BOT_PYTHON = process.env.PLANTBOT_PYTHON ||
   [FARM_DIR + '.venv/bin/python', FARM_DIR + '../bot/.venv/bin/python'].find(p => existsSync(p)) || 'python3';
 const BOT_MODES = { 'farm-auto': 'auto', 'farm-empty': 'empty', 'farm-upgrade': 'upgrade' };
+const HOLD_STEAL = 'steal-hold';   // steal.py: keeps Steal pressed on the building you selected
 let lastDryFix = null;
 
 if (!Number.isInteger(PORT) || PORT < 1024 || PORT > 65535) throw Error('Invalid GEOSHIM_PORT');
@@ -231,17 +232,18 @@ function botLog(line) {
 function botRunning() { return Boolean(bot.child); }
 function startBot(mode, speedRange, driveTo, driveAfterMin, stopAfterDrive) {
   if (botRunning()) throw Error('A bot is already running; stop it first');
-  if (!BOT_MODES[mode]) throw Error('Unknown bot mode');
+  if (!BOT_MODES[mode] && mode !== HOLD_STEAL) throw Error('Unknown bot mode');
   if (activeRoute()) throw Error('Cancel the active route first');
-  const args = ['-u', 'farm.py', '--mode', BOT_MODES[mode], '--controller', 'http://' + HOST + ':' + PORT];
+  const args = mode === HOLD_STEAL ? ['-u', 'steal.py']
+    : ['-u', 'farm.py', '--mode', BOT_MODES[mode], '--controller', 'http://' + HOST + ':' + PORT];
   bot.speedRange = null;
-  if (Array.isArray(speedRange)) {
+  if (mode !== HOLD_STEAL && Array.isArray(speedRange)) {
     const [lo, hi] = speedRange;
     numeric(lo, 1, 60, 'bot speed'); numeric(hi, lo, 60, 'bot speed');
     args.push('--speed-min', String(lo), '--speed-max', String(hi));
     bot.speedRange = [lo, hi];
   }
-  if (Array.isArray(driveTo)) {   // once: drive there by car after driveAfterMin minutes, then farm
+  if (mode !== HOLD_STEAL && Array.isArray(driveTo)) {   // once: drive there by car after driveAfterMin minutes, then farm
     const [lat, lon] = driveTo;
     numeric(lat, -90, 90, 'drive latitude'); numeric(lon, -180, 180, 'drive longitude');
     args.push('--drive-to', lat + ',' + lon);
@@ -399,7 +401,7 @@ http.createServer(async (req, res) => {
       return respond(res, 200, {
         running: botRunning(), mode: bot.mode, startedAt: bot.startedAt,
         position: bot.position, enabled: bot.enabled, log: bot.log.slice(-40), speedRange: bot.speedRange,
-        modes: Object.keys(BOT_MODES)
+        modes: [...Object.keys(BOT_MODES), HOLD_STEAL]
       });
     }
     if (req.method === 'POST' && path === '/api/bot/start') {
