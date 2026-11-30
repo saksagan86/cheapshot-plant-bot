@@ -35,7 +35,7 @@ The panel code comes from GeoShim's controller and stays under its license (AGPL
 |------|---------|
 | `auto` (default) | empty rings first; when no really empty ring is near, rings with low-level plants |
 | `empty` | the emptiest ring nearby, the most room for Build all |
-| `upgrade` | the ring with the most low-level plants (🌵🌻🌹🌺🍄🌳🌲🎄) to push up to 🗿 |
+| `upgrade` | the ring with the most low-level plants (🌵🌻🌹🌺🍄🌳🌲🎄) to push up to 🗿; a circle that is mostly 🗿 (fewer than 6 low-level plants) is passed by when one with at least 5 more is within reach |
 
 Faded plants of other players (neglected, capturable) look like low-level plants but only upgrade
 after Capture all, which is off. So after ~35 s of Up! the bot compares the upgrade bars with the
@@ -57,6 +57,12 @@ motorways, ~50 in town, around each road's limit, speeding up and braking gently
 bends. One-way streets are respected. Then it farms on at cycling speed. Car roads:
 `python3 make_car_roads.py motorways.json` (town roads from the walking data, plus motorways/trunk
 roads downloaded with the query in `data/rotterdam_car.overpassql` limited to those types).
+
+**Gestures run on the phone.** A small Python helper is started on the phone over SSH (iOS has
+`/usr/bin/python3` with the jailbreak); the Mac only sends "Up!"/"Build all", and the press, slide
+and release happen there with exact timing. Over a slow link (hotspot) touches sent one by one from
+the Mac arrived late and turned a press into a long press, which opens the chat. If the helper can't
+start, touches are sent from the Mac as before.
 
 **USB or Wi-Fi.** Over Wi-Fi the Mac and phone must be on the same (home) network, with Wi-Fi
 connections switched on once while the cable is plugged in:

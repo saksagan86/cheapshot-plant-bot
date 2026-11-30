@@ -96,3 +96,13 @@ class ForeignTests(unittest.TestCase):
         w.mark_foreign((51.9, 4.5))
         self.assertEqual(w.plants_in(0, 0), 0)
         self.assertEqual(w.plants_in(400, 0), 13)
+
+
+class UpgradePriorityTests(unittest.TestCase):
+    def test_skip_mostly_maxed_circle(self):
+        import farm
+        best = (0, (0, 0), 0, 300, 17, 12)                 # 12 low-level plants nearby
+        self.assertTrue(farm.should_skip_for_plants(1, best))
+        self.assertFalse(farm.should_skip_for_plants(8, best))   # enough here: upgrade them
+        self.assertFalse(farm.should_skip_for_plants(1, None))   # nothing better: stay
+        self.assertFalse(farm.should_skip_for_plants(3, best[:5] + (6,)))  # only a bit better

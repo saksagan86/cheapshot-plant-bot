@@ -9,8 +9,10 @@ import json
 import os
 import shlex
 import socket
+import select
 import subprocess
 import sys
+import threading
 
 import cv2
 import numpy as np
@@ -33,6 +35,72 @@ SSH = ["ssh", "-p", str(SSH_PORT), "-o", "BatchMode=yes", "-o", "ConnectTimeout=
        "mobile@127.0.0.1"]
 
 
+# Runs on the phone: does whole gestures there (press, slide, let go) with exact timing, so a
+# slow Wi-Fi/hotspot link can't stretch a press into a long press (which opens the chat).
+AGENT = r"""
+import sys, json, types
+m = types.ModuleType("plant_bot")
+exec(json.loads(sys.stdin.readline()), m.__dict__)
+zx = m.ZXTouch("127.0.0.1", 6000)
+print(json.dumps({"ok": True}), flush=True)
+for line in sys.stdin:
+    try:
+        c = json.loads(line)
+        a = [tuple(x) if isinstance(x, list) else x for x in c.get("args", [])]
+        if c["fn"] == "size":
+            r = zx.screen_size()
+        elif c["fn"] in ("drag", "tap", "pinch"):
+            r = getattr(m, c["fn"])(zx, *a)
+        else:
+            raise ValueError("unknown " + c["fn"])
+        print(json.dumps({"ok": True, "r": r}), flush=True)
+    except Exception as e:
+        print(json.dumps({"ok": False, "e": repr(e)}), flush=True)
+"""
+
+
+class PhoneAgent:
+    """A Python process on the phone (over one SSH session) that performs the gestures."""
+
+    def __init__(self):
+        cmd = "/usr/bin/python3 -u -c " + shlex.quote(AGENT)
+        self.proc = subprocess.Popen(
+            ["ssh", "-p", str(SSH_PORT), "-o", "BatchMode=yes", "-o", "ConnectTimeout=5",
+             "-o", "ControlMaster=no", "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=2",
+             "mobile@127.0.0.1", cmd],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        self.lock = threading.Lock()
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "plant_bot.py")) as f:
+            self._send(json.dumps(f.read()))
+        self._reply(15)
+
+    def _send(self, line):
+        self.proc.stdin.write((line + "\n").encode())
+        self.proc.stdin.flush()
+
+    def _reply(self, timeout):
+        ready, _, _ = select.select([self.proc.stdout], [], [], timeout)
+        line = self.proc.stdout.readline() if ready else b""
+        if not line:
+            raise ConnectionError("phone gesture helper not answering")
+        r = json.loads(line)
+        if not r["ok"]:
+            raise RuntimeError("gesture failed on the phone: " + r["e"])
+        return r.get("r")
+
+    def call(self, fn, *args):
+        with self.lock:
+            self._send(json.dumps({"fn": fn, "args": list(args)}))
+            return self._reply(15)
+
+    def close(self):
+        try:
+            self.proc.stdin.close()
+        except OSError:
+            pass
+        self.proc.terminate()
+
+
 def _port_open(port):
     try:
         socket.create_connection(("127.0.0.1", port), timeout=1).close()
@@ -46,6 +114,7 @@ class Device:
         self.forwarders = []
         self.shots = None
         self.zx = None
+        self.agent = None
 
     async def open(self):
         if not _port_open(SSH_PORT):
@@ -83,11 +152,18 @@ class Device:
             await self.shots.__aenter__()
         self.zx = plant_bot.ZXTouch("127.0.0.1", ZX_PORT)
         size = self.zx.screen_size()
+        try:
+            self.agent = PhoneAgent()
+        except Exception as e:  # fall back to sending each touch from the Mac
+            print(f"gestures from the Mac (phone helper failed: {type(e).__name__}: {e})", flush=True)
+            self.agent = None
         if size != (828, 1792):
             raise RuntimeError(f"screen is {size}, this bot is calibrated for an iPhone 11 (828x1792) in portrait")
         return self
 
     def close(self):
+        if self.agent:
+            self.agent.close()
         if self.zx:
             self.zx.close()
         for p in self.forwarders:
@@ -132,19 +208,30 @@ class Device:
         clear of the right-hand buttons, the chat bubble and the bottom sheet."""
         factor = max(0.5, min(2.0, factor))
         start = 220 if factor >= 1 else 500
-        plant_bot.pinch(self.zx, (200, 1250), start, round(start * factor))
+        self._do("pinch", (200, 1250), start, round(start * factor))
 
     def recenter(self):
         """Tap the white profile bar at the bottom (name, level): the game centres the camera on
         the player again. The tap lands right of the level-up text, on plain white."""
-        plant_bot.tap(self.zx, PROFILE_BAR)
+        self._do("tap", PROFILE_BAR)
 
     def close_chat(self):
         """Tap the map in the upper half, which closes the chat field and its keyboard. Only
         called while screen.chat_open() sees it."""
-        plant_bot.tap(self.zx, CHAT_CLOSE_TAP)
+        self._do("tap", CHAT_CLOSE_TAP)
 
     def gesture(self, action):
         """Hold the chat bubble, slide to 📍 Build all or Up! (Upgrade all), let go."""
         start, end = plant_bot.scaled_points((828, 1792), action)
-        plant_bot.drag(self.zx, start, end)
+        self._do("drag", start, end)
+
+    def _do(self, fn, *args):
+        """A gesture, done on the phone itself when the helper runs there, else from the Mac."""
+        if self.agent:
+            try:
+                return self.agent.call(fn, *args)
+            except (ConnectionError, OSError, ValueError) as e:
+                print(f"phone gesture helper lost ({type(e).__name__}), sending touches from the Mac", flush=True)
+                self.agent.close()
+                self.agent = None
+        return getattr(plant_bot, fn)(self.zx, *args)

@@ -39,6 +39,8 @@ UNKNOWN_CROWDING = 9.0   # a circle not seen yet counts as about half full
 MIN_WORK = 8             # auto: only stop where a circle has at least this much work (plants + free places)
 EMPTY_ENOUGH = 5         # auto mode: the small circle holds ~15-18; at most this many = empty
 MIN_PLANTS = 3           # upgrade mode: only walk to rings with at least this many low-level plants
+FEW_PLANTS = 6           # upgrade mode: with fewer low-level plants here (mostly 🗿 and up)...
+BETTER_BY = 5            # ...go on when a reachable circle has at least this many more
 UPGRADE_EVERY = (3.0, 6.0)  # random seconds between Upgrade all presses: a human pace (1.5 s, ~40/min, got the game closed twice)
 QUIET_SEC = 25           # no yellow bar seen for this long = everything here is maxed
 MIN_STAY_SEC = 60        # low-level upgrades finish in a second or two, between two (slow) screenshots
@@ -247,6 +249,12 @@ async def walk_via_panel(start, points):
         except Exception:
             pass
         raise
+
+
+def should_skip_for_plants(plants_here, best):
+    """Upgrade mode: mostly 🗿 here and a circle with clearly more low-level plants within reach
+    (best: World.next_spot's pick): go there first; this one gets its turn later."""
+    return plants_here < FEW_PLANTS and best is not None and best[5] >= plants_here + BETTER_BY
 
 
 def work(buildings, plants):
@@ -663,8 +671,14 @@ async def main(args):
                 elif args.mode == "auto" and work(here, plants_here) < MIN_WORK:
                     used, best = world.next_spot(pos, graph, "auto")
                     skip = bool(best and work(best[4], best[5]) >= MIN_WORK)
+                elif args.mode == "upgrade":
+                    skip = should_skip_for_plants(plants_here, world.next_spot(pos, graph, "upgrade")[1])
                 if skip:
-                    log(f"little to do here (work ~{work(here, plants_here):.0f}), moving on")
+                    if args.mode == "upgrade":
+                        log(f"only ~{plants_here} low-level plants here (the rest 🗿 and up): "
+                            "a circle with more comes first, moving on")
+                    else:
+                        log(f"little to do here (work ~{work(here, plants_here):.0f}), moving on")
                 elif not args.dry_run:
                     outcome = {}
                     if await farm_here(dev, drive_at, plants_here, outcome):
