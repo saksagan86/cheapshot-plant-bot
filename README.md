@@ -183,4 +183,8 @@ on every Start (`geoshim start` would reset it to 0.6 m).
 
 Measured 2026-11-30 at street zoom, camera on the player: with the phone's real GPS (GeoShim off)
 the player stayed exactly in place for 35 s; with GeoShim on, 0.15 m moved the map up to ~25 px
-and 0.6 m up to ~97 px, 0 m not at all. So **Off** is what a real iPhone lying still looks like.
+and 0.6 m up to ~97 px, 0 m not at all. But the game has a `ContinuousSameLocationChecker`
+(fields `lastLocation`, `sameLocationsCount`, `isAnalyticsEventSent`; switched by the remote
+setting `shouldCheckSameContinuousMoves`) that counts identical fixes in a row and reports
+them once. So the recommended setting is **0.02 m**: no two fixes are the same, and the wander
+(millimetres per second) is far below a pixel at the normal zoom.
