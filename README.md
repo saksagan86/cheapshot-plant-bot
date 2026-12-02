@@ -158,9 +158,17 @@ Tests (no phone needed): `python3 -m unittest test_plant_bot`.
 ## Hold Steal (panel mode)
 
 Bot tab → Mode → **Hold Steal**, then Start bot. Tap a building yourself; while its
-Attack | Steal sheet is open the bot keeps a finger on **Steal** (each tick steals again). When
-the sheet goes away (you closed it, you died, the building is gone) the finger is lifted and the
-bot waits for you to select another building, then holds Steal on that one. It presses nothing
+Attack | Steal sheet is open the bot keeps a finger on **Steal** (each tick steals again). Every
+2 s it lifts the finger and presses again: a touch of yours (pinching the map, tapping another
+building) makes the game drop the held finger although the sheet stays open, and the re-press
+picks it up (the 0.05 s gap costs nothing measurable - the server gives ~5 ticks/s however you
+press). Switching buildings is just tapping the other one.
+
+While stealing the bot remembers where the selected building is (the green disc the game draws
+under it), relative to the player and scaled with the zoom. When the sheet goes away (you died,
+or closed it) it waits for the plain map - popups such as the kill list are left alone until you
+close them - and taps that spot again, up to 5 times, then holds Steal as before. To stop, use
+Stop bot: closing the sheet with X makes the bot select the building again. It presses nothing
 else and does not move the player. Stop bot lifts the finger; the phone helper also lifts it if
 the Mac's link drops. Run without the panel: `python steal.py`.
 

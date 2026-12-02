@@ -325,3 +325,21 @@ def steal_button(img):
     y0, y1, x0, x1 = STEAL_AREA
     hsv = cv2.cvtColor(img[y0:y1, x0:x1], cv2.COLOR_BGR2HSV)
     return (cv2.inRange(hsv, (16, 110, 130), (32, 255, 255)) > 0).mean() > 0.5
+
+
+def selected_building(img):
+    """Centre of the translucent green disc the game draws under the selected building (seen
+    while its Attack | Steal sheet is open), or None. Gold coins flying out of it while stealing
+    often hide it, so it is found only now and then."""
+    hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
+    m = cv2.inRange(hsv, (42, 40, 70), (64, 110, 150))
+    m[:MAP_TOP] = 0
+    m[STEAL_AREA[0] - 60:] = 0        # the sheet
+    m = cv2.morphologyEx(m, cv2.MORPH_CLOSE, np.ones((9, 9), np.uint8))
+    _, _, st, cen = cv2.connectedComponentsWithStats(m)
+    best = None
+    for (x, y, w, h, a), c in zip(st[1:], cen[1:]):
+        if a > 3000 and 0.7 < w / h < 1.4 and a > 0.45 * w * h and not _in_panel(c[0], c[1]):
+            if best is None or a > best[0]:
+                best = (a, (int(c[0]), int(c[1])))
+    return best and best[1]

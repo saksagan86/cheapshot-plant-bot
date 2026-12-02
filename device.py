@@ -301,6 +301,10 @@ class Device:
         called while screen.chat_open() sees it."""
         self._do("tap", CHAT_CLOSE_TAP)
 
+    def tap_building(self, point):
+        """Tap a building on the map to select it again (Hold Steal, after the sheet went away)."""
+        self._do("tap", point)
+
     def hold(self, point):
         """Put a finger down at `point` and keep it there until release() (the bot's
         Steal hold). Needs the phone helper: it lifts the finger itself if the Mac goes away."""
