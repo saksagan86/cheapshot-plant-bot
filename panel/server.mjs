@@ -351,6 +351,36 @@ function stepPosition(r, metres) {
   }
   return heading;
 }
+// Pins followed by the user drive like a car: speed up from a stop, hold a speed that drifts a
+// little around the chosen one, brake before sharp turns at pins and to a stop at the last pin.
+const DRIVE_BRAKE = 2.0;          // m/s^2, gentle braking
+const DRIVE_LOOKAHEAD_M = 400;
+function turnSpeed(r, i, from, setMs) {
+  // speed allowed through pin i (m/s): the sharper the turn there, the slower; 0 at the last pin
+  if (i >= r.points.length - 1) return 0;
+  const a = bearing(from, r.points[i]), b = bearing(r.points[i], r.points[i + 1]);
+  const turn = Math.abs(((b - a + 540) % 360) - 180);
+  if (turn < 20) return setMs;
+  return Math.max(8 / 3.6, setMs * Math.max(0.2, 1 - turn / 120));
+}
+function driveSpeed(r, dt) {
+  const d = r.drive, setMs = d.set / 3.6;
+  d.hold -= dt;
+  if (d.hold <= 0) { d.factor = 0.88 + Math.random() * 0.2; d.hold = 15 + Math.random() * 30; }
+  let allow = setMs * d.factor;
+  let from = { lat: r.lat, lon: r.lon }, along = 0;
+  for (let i = r.index; i < r.points.length && along < DRIVE_LOOKAHEAD_M; i++) {
+    along += distanceMeters(from, r.points[i]);
+    const vt = turnSpeed(r, i, from, setMs);
+    allow = Math.min(allow, Math.sqrt(vt * vt + 2 * DRIVE_BRAKE * along));
+    from = r.points[i];
+  }
+  const v = r.speedKmh / 3.6;
+  const next = v < allow ? Math.min(allow, v + d.accel * dt) : Math.max(allow, v - 1.5 * DRIVE_BRAKE * dt);
+  r.speedKmh = next * 3.6;
+  // never stall short of the last pin
+  return Math.max((v + next) / 2, 1.5) * dt;
+}
 async function routeTick() {
   const r = route;
   if (routeTickBusy || !r || r.state !== 'running') return;
@@ -369,7 +399,7 @@ async function routeTick() {
       }
       r.speedKmh += Math.max(-0.5 * dt, Math.min(0.5 * dt, c.target - r.speedKmh));
     }
-    const course = stepPosition(r, (r.speedKmh / 3.6) * dt);
+    const course = stepPosition(r, r.drive ? driveSpeed(r, dt) : (r.speedKmh / 3.6) * dt);
     // State may have changed while waiting for the previous SSH operation.
     if (r.state !== 'running') return;
     try {
@@ -499,8 +529,13 @@ http.createServer(async (req, res) => {
         state: 'running', lat: start.lat, lon: start.lon, index: 0,
         points, speedKmh: body.speedKmh, stopOnFinish: body.stopOnFinish,
         spoofEnabled: true, message: fromBot ? 'Bot walking to its next spot...' : 'Following pins...',
-        lastAt: Date.now(), source: fromBot ? 'bot' : 'user', cruise
+        lastAt: Date.now(), source: fromBot ? 'bot' : 'user', cruise,
+        // user routes drive like a car (see driveSpeed); bot walks keep their own cruise
+        drive: !fromBot && !cruise
+          ? { set: body.speedKmh, factor: 1, hold: 15 + Math.random() * 30, accel: 1.2 + Math.random() * 1.0 }
+          : null
       };
+      if (route.drive) route.speedKmh = 0;
       return respond(res, 200, { ok: true, route: routeSnapshot() });
     }
     if (req.method === 'POST' && (path === '/api/route/pause' || path === '/api/route/resume' || path === '/api/route/cancel')) {
