@@ -194,6 +194,46 @@ def phone_ready():
     return None
 
 
+class Shots:
+    """Screenshots from the phone; reconnects when the connection drops (it does after a minute idle)."""
+
+    async def __aenter__(self):
+        self.svc = None
+        await self._connect()
+        return self
+
+    async def _connect(self):
+        if self.svc:
+            try:
+                await self.svc.__aexit__(None, None, None)
+            except Exception:
+                pass
+            self.svc = None
+        lockdown = await create_using_usbmux(serial=await device.farm_phone_udid())
+        self.svc = ScreenshotService(lockdown)
+        await self.svc.__aenter__()
+
+    async def take_screenshot(self):
+        for attempt in range(4):
+            try:
+                return await self.svc.take_screenshot()
+            except Exception as e:
+                if attempt == 3:
+                    raise
+                log(f"phone connection lost ({type(e).__name__}) - reconnecting")
+                await asyncio.sleep(3 * (attempt + 1))
+                try:
+                    await self._connect()
+                except Exception as e2:
+                    log(f"reconnect failed: {type(e2).__name__}")
+
+    async def __aexit__(self, *exc):
+        try:
+            await self.svc.__aexit__(*exc)
+        except Exception:
+            pass
+
+
 async def settled(shots, t0):
     prev, still = None, 0
     while True:
@@ -259,11 +299,10 @@ async def main(args):
         with open(hits_csv, newline="") as f:
             hits = [{"n": r["n"], "link": r["link"], "summary": f"{r.get('place', '')} faded {r['faded']}",
                      "image": r["image"]} for r in csv.DictReader(f)]
-    lockdown = await create_using_usbmux(serial=await device.farm_phone_udid())
     new_csv = not (world and os.path.exists(hits_csv))
     with open(hits_csv, "a" if world else "w", newline="") as fcsv, \
             open(visited_file if world else os.devnull, "a") as fvisited:
-      async with ScreenshotService(lockdown) as shots:
+      async with Shots() as shots:
         out = csv.writer(fcsv)
         if new_csv:
             out.writerow(["n", "link", "faded", "active", "image", "place"])
