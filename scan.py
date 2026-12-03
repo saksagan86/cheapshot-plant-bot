@@ -51,6 +51,9 @@ import screen
 HERE = os.path.dirname(os.path.abspath(__file__))
 TEMPLATES = os.path.join(HERE, "images", "scan")
 LEVELS = {"fuji": "110", "castle": "120", "jcastle": "130", "acropolis": "140", "tokyotower": "150"}   # what the user told us
+# Sale price of the cheapest one of each (user: Japanese mountain 1.1 B, castle 8 B, stone castle
+# 130 B); acropolis and Tokyo tower are guesses above that. The report is sorted by this.
+VALUE = {"fuji": 1.1e9, "castle": 8e9, "jcastle": 130e9, "acropolis": 300e9, "tokyotower": 1e12}
 # Cheap buildings that show where a player quit (stone head 80-89, pointy mountain 90-100, snowy
 # mountain 100-109) and the Japanese mountain (110). Matched in colour (in grey, pine trees look like
 # mountains: they score up to 0.73, the real ones 0.79+); "<type>_faded.png" is a faded picture of
@@ -59,6 +62,7 @@ LEVELS = {"fuji": "110", "castle": "120", "jcastle": "130", "acropolis": "140", 
 HINTS = os.path.join(TEMPLATES, "hint")
 HINT_MATCH = 0.76
 HINT_FADED = {"moai": 0.88, "mountain": 0.9, "snowy": 0.9, "fuji": 0.88}
+TREE_GREEN = 0.3      # share of green in a hint's middle: lit Christmas trees 0.5-0.85, real mountains 0-0.08
 ABANDONED = 25        # faded cheap buildings on one screen = a player quit here: follow it
 FUJI_MIN = 3          # faded Japanese mountains on a screen to list it (a single one can be a mismatch)
 FOLLOW_CAP = 400      # screens followed per town at most
@@ -130,6 +134,16 @@ def load_hints():
     return {name: (bgr, name.split("_")[0], vivid[name.split("_")[0]]) for name, bgr in out.items()}
 
 
+def is_tree(patch):
+    """True for a (Christmas) pine tree: green where a mountain is white, gray or brown. The trees
+    are pointy too and match the mountain and Japanese mountain pictures."""
+    h, w = patch.shape[:2]
+    hsv = cv2.cvtColor(patch[h // 4:h * 11 // 20, w // 3:2 * w // 3], cv2.COLOR_BGR2HSV)
+    lit = hsv[..., 2] > 70
+    green = lit & (hsv[..., 0] >= 35) & (hsv[..., 0] <= 90) & (hsv[..., 1] > 70)
+    return green.sum() > TREE_GREEN * max(lit.sum(), 1)
+
+
 def find_hints(img, hints):
     """[(type, x, y, brightness, faded)] for the cheap buildings and Japanese mountains on the screenshot."""
     g = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
@@ -151,6 +165,8 @@ def find_hints(img, hints):
             continue
         tg = cv2.cvtColor(t, cv2.COLOR_BGR2GRAY)
         if g[y:y + h, x:x + w].std() < MIN_CONTRAST * tg.std():
+            continue
+        if is_tree(img[y:y + h, x:x + w]):
             continue
         taken.append((cx, cy))
         v = float(np.percentile(v_img[y:y + h, x:x + w][tg > 90], 80))
@@ -383,21 +399,26 @@ def light_map(img):
     return (a.max(axis=2) < 60).mean() < 0.06 and (np.abs(a - LIGHT_BG).sum(axis=2) < 45).mean() > 0.12
 
 
-def faded_count(h):
-    """How many faded buildings a hit has (from its summary: "... faded 13 castle, 2 jcastle ...")."""
-    m = re.search(r"faded ([^(]*)", h["summary"])
-    return sum(int(n) for n in re.findall(r"(\d+) \w+", m.group(1))) if m else 0
+def worth(h):
+    """What a hit's faded buildings sell for, at least (VALUE of each)."""
+    m = re.search(r"faded ([^(;]*)", h["summary"])
+    return sum(int(n) * VALUE.get(k, 0) for n, k in re.findall(r"(\d+) (\w+)", m.group(1))) if m else 0
+
+
+def money(x):
+    return f"{x / 1e12:.1f} T" if x >= 1e12 else f"{x / 1e9:.1f} B"
 
 
 def report(run_dir, hits):
     rows = []
-    for h in sorted(hits, key=faded_count, reverse=True):   # most to capture first
-        rows.append(f"<tr><td>{h['n']}</td><td><a href=\"{html.escape(h['link'])}\">{html.escape(h['link'])}</a>"
+    for h in sorted(hits, key=worth, reverse=True):   # most money first
+        rows.append(f"<tr><td>{h['n']}</td><td><b>~{money(worth(h))}</b> "
+                    f"<a href=\"{html.escape(h['link'])}\">{html.escape(h['link'])}</a>"
                     f"<br>{html.escape(h['summary'])}</td><td><a href=\"{h['image']}\"><img src=\"{h['image']}\" width=\"240\"></a></td></tr>")
     with open(os.path.join(run_dir, "report.html"), "w") as f:
         f.write("<!doctype html><meta charset=utf-8><title>Treasure scan</title>"
                 "<style>body{font:14px system-ui;background:#111;color:#eee}a{color:#8cf}td{padding:6px;vertical-align:top}</style>"
-                f"<h2>{len(hits)} places with faded high-level buildings (most first)</h2><table>{''.join(rows)}</table>")
+                f"<h2>{len(hits)} places with faded high-level buildings (most money first)</h2><table>{''.join(rows)}</table>")
 
 
 async def main(args):

@@ -203,12 +203,14 @@ optionally a few countries (`NL,BE,DE`), and press "Start world scan". Places co
   in it. A screen with 25+ faded cheap ones (active cities show <= 15, Scotland's abandoned base
   300-600) is followed: its 8 neighbours are scanned, and theirs while the faded field goes on (at
   most 400 screens per town), before the next town;
-- listed are faded Japanese mountains (110, 3+ on a screen) and castles and up.
+- listed are faded Japanese mountains (110, 3+ on a screen) and castles and up. Pointy pine and
+  lit Christmas trees are told apart by their green middle (they match the mountain pictures).
 
 Screens snap to one world grid, so nothing is scanned twice; scanned screens and the follow queue
 are kept in `logs/scan/world/` (`visited.txt`, `follow.txt`): stop whenever you like, the next
 start carries on where it stopped, also when you change the region. All hits pile up there ("Open
-world report", biggest first). At ~5 s a screen the quick looks alone take: Europe 20,000+ people
+world report", sorted by what the faded buildings sell for: Japanese mountain ~1.1 B, castle ~8 B,
+stone castle ~130 B; acropolis and Tokyo tower are guesses, `VALUE` in `scan.py`). At ~5 s a screen the quick looks alone take: Europe 20,000+ people
 ~10,500 screens (~15 h), 5,000+ ~26,000 (~36 h). Use the **dark or inkjet map style** (the scan
 waits while the light one is on). Download the town list once:
 
