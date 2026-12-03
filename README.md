@@ -183,7 +183,7 @@ and one screen then shows about 1.4 x 2.5 km.
 For each place the game's link is opened on the phone (`uiopen --url`, no Notes, no prompt): only
 the map view moves, the player and GeoShim stay put. When the map has settled (~4 s) the known
 buildings are found by their pictures (`images/scan/`: castle 120, Japanese castle 130, Acropolis
-140, Tokyo tower 150, hospital, headstone - add a cut-out `.png` from a far-zoom screenshot to
+140, Tokyo tower 150, hospital, bank - add a cut-out `.png` from a far-zoom screenshot to
 teach it another one) and their brightness
 decides: a capturable building is drawn at ~74 % of full brightness, an active player's at >= 90 %
 (measured in Scotland vs. Hamburg/Moscow, also next to the red glow of Statue of Liberty torches).
