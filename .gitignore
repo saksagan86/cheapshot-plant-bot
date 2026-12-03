@@ -5,3 +5,6 @@ logs/
 # OpenStreetMap export (31 MB, download with the query in data/): see README
 data/*.json
 data/*.pickle
+# GeoNames towns for the world scan (download, see README)
+data/cities1000.txt
+data/countryInfo.txt

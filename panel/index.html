@@ -104,6 +104,28 @@
           <fieldset><legend>Treasure scan</legend>
             <p class="small">Looks at each place in the game (map view only, the player stays put) and lists the ones with
               faded = capturable castles and up. Set Cheapshot to its farthest zoom first. Nothing is tapped.</p>
+            <label for="worldRegion">World scan: every town and city of</label>
+            <select id="worldRegion">
+              <option value="EU" selected>Europe</option>
+              <option value="NA">North America</option>
+              <option value="SA">South America</option>
+              <option value="AS">Asia</option>
+              <option value="AF">Africa</option>
+              <option value="OC">Oceania</option>
+              <option value="ALL">the whole world</option>
+            </select>
+            <select id="worldMinPop" title="smallest place to look at">
+              <option value="1000">with 1,000+ people (villages too)</option>
+              <option value="5000" selected>with 5,000+ people</option>
+              <option value="20000">with 20,000+ people</option>
+              <option value="100000">with 100,000+ people</option>
+            </select>
+            <input id="worldCountries" placeholder="only countries, e.g. NL,BE,DE (optional)" style="width:100%">
+            <div class="actions"><button class="primary" id="worldStart">Start world scan</button>
+              <a href="/scan/world/report.html" target="_blank" class="small">Open world report</a></div>
+            <p class="small">Biggest places first, each screen once. Stop any time: the next start carries on where it
+              stopped (screens already looked at are skipped, also across regions). Europe with 5,000+ people is about
+              56,000 screens - several days at ~7 s a screen.</p>
             <label for="scanLinks">csx:// links or lat,lng pairs (any text, one or many):</label>
             <textarea id="scanLinks" rows="4" style="width:100%" placeholder="csx://location?lat=55.9138&amp;lng=-4.4321"></textarea>
             <div class="actions"><button class="primary" id="scanLinksStart">Scan these links</button></div>
@@ -863,6 +885,8 @@
           setPinMode(false); await pollBot();
         } catch (e) { status.textContent = 'Scan failed: ' + e.message; }
       }
+      byId('worldStart').onclick = () => startScan({ world: byId('worldRegion').value,
+        minPop: Number(byId('worldMinPop').value), countries: byId('worldCountries').value.trim() || undefined });
       byId('scanLinksStart').onclick = () => startScan({ links: byId('scanLinks').value });
       byId('scanAreaStart').onclick = () => {
         const c = map.getCenter();

@@ -16,6 +16,13 @@ scan waits.
 
     python scan.py --links-file links.txt          # any text holding csx:// links or "lat,lng"
     python scan.py --area 55.91,-4.43 --radius-km 5  # a grid of screens around a point
+    python scan.py --world EU --min-pop 5000          # every town of a continent, biggest first
+
+World scan: towns and villages from GeoNames (data/cities1000.txt, every place with 1000+ people;
+see README), biggest first; a town gets one screen, a city a grid of screens that grows with its
+size. Screens are snapped to a world grid so neighbouring towns don't scan the same ground twice,
+and every scanned screen is remembered (logs/scan/world/visited.txt): stopping and starting again
+carries on where it stopped. Its hits pile up in logs/scan/world/ (report.html).
 """
 import argparse
 import asyncio
@@ -39,7 +46,11 @@ import screen
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TEMPLATES = os.path.join(HERE, "images", "scan")
-LEVELS = {"castle": "120", "jcastle": "130", "acropolis": "140"}   # what the user told us
+LEVELS = {"castle": "120", "jcastle": "130", "acropolis": "140", "tokyotower": "150"}   # what the user told us
+WORLD_DIR = os.path.join(HERE, "logs", "scan", "world")
+CITIES = os.path.join(HERE, "data", "cities1000.txt")
+COUNTRIES = os.path.join(HERE, "data", "countryInfo.txt")
+CONTINENTS = ("EU", "NA", "SA", "AS", "AF", "OC")
 MATCH = 0.62          # template match score for "this is that building"
 FADED = 0.85          # brighter than this share of the vivid template = an active player's
 SCREEN_KM = (1.2, 2.2)  # grid step east-west / north-south: one far-zoom screen, a little overlap
@@ -109,6 +120,54 @@ def grid(lat, lng, radius_km):
     return [(a, b) for _, a, b in sorted(pts)]
 
 
+def cell(lat, lng):
+    """The world-grid screen a point falls in: (row, column)."""
+    row = round(lat / (SCREEN_KM[1] / 110.574))
+    rlat = row * SCREEN_KM[1] / 110.574
+    return row, round(lng / (SCREEN_KM[0] / (111.320 * max(0.05, math.cos(math.radians(rlat))))))
+
+
+def cell_centre(row, col):
+    lat = row * SCREEN_KM[1] / 110.574
+    return lat, col * SCREEN_KM[0] / (111.320 * max(0.05, math.cos(math.radians(lat))))
+
+
+def world_screens(region, min_pop, countries, visited):
+    """Screen cells to scan, biggest places first, each once, minus the ones already scanned."""
+    for path in (CITIES, COUNTRIES):
+        if not os.path.exists(path):
+            raise SystemExit(f"{path} is missing: download it from GeoNames first (see README, Treasure scan)")
+    continent = {}
+    with open(COUNTRIES, encoding="utf8") as f:
+        for line in f:
+            if not line.startswith("#"):
+                c = line.rstrip("\n").split("\t")
+                continent[c[0]] = c[8]
+    wanted = {c.strip().upper() for c in countries.split(",")} if countries else None
+    towns = []
+    with open(CITIES, encoding="utf8") as f:
+        for line in f:
+            c = line.split("\t")
+            pop = int(c[14] or 0)
+            if pop < min_pop:
+                continue
+            if wanted is not None and c[8] not in wanted:
+                continue
+            if wanted is None and region != "ALL" and continent.get(c[8]) != region:
+                continue
+            towns.append((pop, float(c[4]), float(c[5]), c[1], c[8]))
+    towns.sort(reverse=True)
+    out, seen = [], set(visited)
+    for pop, lat, lng, name, cc in towns:
+        radius = 0.0 if pop < 20000 else min(12.0, 0.8 * math.sqrt(pop / 10000))
+        for plat, plng in ([(lat, lng)] if radius == 0 else grid(lat, lng, radius)):
+            key = cell(plat, plng)
+            if key not in seen:
+                seen.add(key)
+                out.append((key, f"{name} ({cc})"))
+    return out
+
+
 def link(lat, lng):
     return f"csx://location?lat={lat:.6f}&lng={lng:.6f}"
 
@@ -160,7 +219,20 @@ def report(run_dir, hits):
 
 async def main(args):
     templates = load_templates()
-    if args.links_file:
+    world, names = bool(args.world), {}
+    visited_file = os.path.join(WORLD_DIR, "visited.txt")
+    if world:
+        os.makedirs(WORLD_DIR, exist_ok=True)
+        visited = set()
+        if os.path.exists(visited_file):
+            with open(visited_file) as f:
+                visited = {tuple(int(v) for v in l.split(",")) for l in f if "," in l}
+        todo = world_screens(args.world.upper(), args.min_pop, args.countries, visited)
+        places = [cell_centre(*key) for key, _ in todo]
+        names = {i: (key, name) for i, (key, name) in enumerate(todo, 1)}
+        log(f"world scan {args.world.upper()} (towns of {args.min_pop}+ people"
+            f"{', ' + args.countries if args.countries else ''}): {len(visited)} screens done before, {len(places)} to go")
+    elif args.links_file:
         with open(args.links_file) as f:
             places = places_from_text(f.read())
     elif args.area:
@@ -169,9 +241,9 @@ async def main(args):
     else:
         places = places_from_text(" ".join(args.links))
     if not places:
-        log("no places given (csx:// links, lat,lng pairs, or --area)")
+        log("nothing (left) to scan" if world else "no places given (csx:// links, lat,lng pairs, or --area)")
         return
-    run_dir = os.path.join(HERE, "logs", "scan", time.strftime("%Y%m%d-%H%M%S"))
+    run_dir = WORLD_DIR if world else os.path.join(HERE, "logs", "scan", time.strftime("%Y%m%d-%H%M%S"))
     os.makedirs(run_dir, exist_ok=True)
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
@@ -179,11 +251,19 @@ async def main(args):
         loop.add_signal_handler(sig, stop.set)
     log(f"scanning {len(places)} places ({', '.join(templates)}); results in {run_dir}")
     hits = []
+    hits_csv = os.path.join(run_dir, "hits.csv")
+    if world and os.path.exists(hits_csv):
+        with open(hits_csv, newline="") as f:
+            hits = [{"n": r["n"], "link": r["link"], "summary": f"{r.get('place', '')} faded {r['faded']}",
+                     "image": r["image"]} for r in csv.DictReader(f)]
     lockdown = await create_using_usbmux(serial=await device.farm_phone_udid())
-    with open(os.path.join(run_dir, "hits.csv"), "w", newline="") as fcsv:
+    new_csv = not (world and os.path.exists(hits_csv))
+    with open(hits_csv, "a" if world else "w", newline="") as fcsv, \
+            open(visited_file if world else os.devnull, "a") as fvisited:
       async with ScreenshotService(lockdown) as shots:
         out = csv.writer(fcsv)
-        out.writerow(["n", "link", "faded", "active", "image"])
+        if new_csv:
+            out.writerow(["n", "link", "faded", "active", "image", "place"])
         for n, (lat, lng) in enumerate(places, 1):
             if stop.is_set():
                 break
@@ -203,20 +283,24 @@ async def main(args):
             faded = [b for b in found if b[4]]
             count = lambda bs: ", ".join(f"{sum(1 for b in bs if b[0] == k)} {k}"
                                          for k in templates if any(b[0] == k for b in bs))
-            line = f"{n}/{len(places)} {url}  faded: {count(faded) or '-'}  active: {count([b for b in found if not b[4]]) or '-'}"
+            place = names[n][1] if world else ""
+            line = f"{n}/{len(places)} {place + ' ' if place else ''}{url}  faded: {count(faded) or '-'}  active: {count([b for b in found if not b[4]]) or '-'}"
             if len(faded) >= args.min_faded:
                 for name, x, y, v, fd in found:
                     cv2.circle(img, (x, y), 24, (0, 0, 255) if fd else (0, 200, 0), 3)
-                image = f"{n:04d}.jpg"
+                image = (f"{names[n][0][0]}_{names[n][0][1]}.jpg" if world else f"{n:04d}.jpg")
                 cv2.imwrite(os.path.join(run_dir, image), img, [cv2.IMWRITE_JPEG_QUALITY, 80])
-                summary = f"faded {count(faded)} (levels ~{', '.join(LEVELS.get(k, '?') for k in templates if any(b[0] == k for b in faded))})"
+                summary = f"{place} faded {count(faded)} (levels ~{', '.join(LEVELS.get(k, '?') for k in templates if any(b[0] == k for b in faded))})"
                 hits.append({"n": n, "link": url, "summary": summary, "image": image})
-                out.writerow([n, url, count(faded), count([b for b in found if not b[4]]), image])
+                out.writerow([len(hits) if world else n, url, count(faded), count([b for b in found if not b[4]]), image, place])
                 fcsv.flush()
                 report(run_dir, hits)
                 log("HIT " + line)
             else:
                 log(line)
+            if world:
+                fvisited.write("%d,%d\n" % names[n][0])
+                fvisited.flush()
             if args.pause_every and n % args.pause_every == 0 and n < len(places):
                 log(f"pause {args.pause_sec} s")
                 try:
@@ -238,6 +322,9 @@ if __name__ == "__main__":
     ap.add_argument("--links-file", help="a text file holding csx:// links or lat,lng pairs")
     ap.add_argument("--area", help="LAT,LNG: scan a grid of screens around this point")
     ap.add_argument("--radius-km", type=float, default=3.0, help="grid radius for --area")
+    ap.add_argument("--world", help="scan every town of a continent: " + ", ".join(CONTINENTS) + " or ALL")
+    ap.add_argument("--min-pop", type=int, default=5000, help="world scan: smallest town (people)")
+    ap.add_argument("--countries", help="world scan: only these countries, e.g. NL,BE,DE")
     ap.add_argument("--min-faded", type=int, default=1, help="faded buildings needed to list a place")
     ap.add_argument("--delay", type=float, default=2.0, help="seconds between places")
     ap.add_argument("--pause-every", type=int, default=50, help="take a break after this many places")

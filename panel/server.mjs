@@ -275,7 +275,16 @@ function startBot(mode, speedRange, driveTo, driveAfterMin, stopAfterDrive, trav
     : ['-u', 'farm.py', '--controller', 'http://' + HOST + ':' + PORT];
   if (mode === SCAN) {
     if (!scan || typeof scan !== 'object') throw Error('Give links or an area to scan');
-    if (Array.isArray(scan.area)) {
+    if (scan.world) {
+      if (!['EU', 'NA', 'SA', 'AS', 'AF', 'OC', 'ALL'].includes(scan.world)) throw Error('Unknown region');
+      numeric(scan.minPop, 1000, 10000000, 'smallest town');
+      args.push('--world', scan.world, '--min-pop', String(Math.round(scan.minPop)));
+      if (scan.countries) {
+        if (typeof scan.countries !== 'string' || !/^[A-Za-z]{2}(\s*,\s*[A-Za-z]{2})*$/.test(scan.countries.trim()))
+          throw Error('Countries are two-letter codes, e.g. NL,BE,DE');
+        args.push('--countries', scan.countries.replace(/\s/g, '').toUpperCase());
+      }
+    } else if (Array.isArray(scan.area)) {
       const [alat, alon] = scan.area;
       coord(alat, alon);
       numeric(scan.radiusKm, 0.5, 50, 'scan radius');
@@ -468,6 +477,14 @@ http.createServer(async (req, res) => {
     if (req.method === 'GET' && path === '/') {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
       return res.end(await readFile(PAGE));
+    }
+    if (req.method === 'GET' && path.startsWith('/scan/world/')) {   // the world scan's report and pictures
+      const file = path.slice('/scan/world/'.length);
+      const full = SCAN_DIR + 'world/' + file;
+      if (!/^[\w-]+\.(html|jpg)$/.test(file) || !existsSync(full)) return respond(res, 404, { error: 'No world scan report yet' });
+      res.writeHead(200, { 'Content-Type': file.endsWith('.html') ? 'text/html; charset=utf-8' : 'image/jpeg',
+                           'Cache-Control': 'no-store' });
+      return res.end(await readFile(full));
     }
     if (req.method === 'GET' && path.startsWith('/scan/latest/')) {   // the newest scan's report and pictures
       const file = path.slice('/scan/latest/'.length);

@@ -183,7 +183,8 @@ and one screen then shows about 1.4 x 2.5 km.
 For each place the game's link is opened on the phone (`uiopen --url`, no Notes, no prompt): only
 the map view moves, the player and GeoShim stay put. When the map has settled (~4 s) the known
 buildings are found by their pictures (`images/scan/`: castle 120, Japanese castle 130, Acropolis
-140 - add a cut-out `.png` from a far-zoom screenshot to teach it another one) and their brightness
+140, Tokyo tower 150, hospital, headstone - add a cut-out `.png` from a far-zoom screenshot to
+teach it another one) and their brightness
 decides: a capturable building is drawn at ~74 % of full brightness, an active player's at >= 90 %
 (measured in Scotland vs. Hamburg/Moscow, also next to the red glow of Statue of Liberty torches).
 Places with faded ones are listed in the log (`HIT ...`) and in `logs/scan/<run>/report.html`
@@ -191,6 +192,21 @@ Places with faded ones are listed in the log (`HIT ...`) and in `logs/scan/<run>
 link to open in the game. It pauses 60 s every 50 places. Nothing is tapped; while the game is
 closed or the phone is locked it waits (it never starts the game). Without the panel:
 `python scan.py --links-file links.txt` or `python scan.py --area LAT,LNG --radius-km 5`.
+
+**World scan** (no links needed): pick a continent (or the whole world) and the smallest town size,
+optionally a few countries (`NL,BE,DE`), and press "Start world scan". Places come from GeoNames
+(every town and village with 1,000+ people), biggest first: a town gets one screen, a city a grid
+that grows with its size (up to 12 km out). Screens snap to one world grid, so neighbouring towns
+never scan the same ground twice, and each scanned screen is written to
+`logs/scan/world/visited.txt`: stop whenever you like, the next start carries on where it stopped,
+also when you change the region. All hits pile up in `logs/scan/world/` ("Open world report").
+At ~5.5 s a screen: Europe 5,000+ people is ~56,000 screens (~4 days), 1,000+ ~95,000, North
+America 5,000+ ~39,000. Download the town list once:
+
+    cd data && curl -LO https://download.geonames.org/export/dump/cities1000.zip && unzip cities1000.zip && rm cities1000.zip
+    curl -L -o data/countryInfo.txt https://download.geonames.org/export/dump/countryInfo.txt
+
+Without the panel: `python scan.py --world EU --min-pop 5000 [--countries NL,BE]`.
 
 ## Go home (panel)
 
