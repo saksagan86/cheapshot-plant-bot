@@ -52,7 +52,8 @@ CITIES = os.path.join(HERE, "data", "cities1000.txt")
 COUNTRIES = os.path.join(HERE, "data", "countryInfo.txt")
 CONTINENTS = ("EU", "NA", "SA", "AS", "AF", "OC")
 MATCH = 0.62          # template match score for "this is that building"
-FADED = 0.85          # brighter than this share of the vivid template = an active player's
+FADED = 0.85
+NOT_A_BUILDING = 0.55   # darker than this = a similar shape on the dark map, not a building (seen: 0.19)          # brighter than this share of the vivid template = an active player's
 SCREEN_KM = (1.2, 2.2)  # grid step east-west / north-south: one far-zoom screen, a little overlap
 TOP, BOTTOM = 140, 1600   # map area of the screenshot (below the HUD, above the profile bar)
 SETTLE_MIN, SETTLE_MAX = 2.5, 15.0
@@ -92,8 +93,10 @@ def find_buildings(img, templates):
             cx, cy = x + t.shape[1] // 2, y + t.shape[0] // 2
             if screen._in_panel(cx, cy):
                 continue
-            taken.append((x, y))
             v = float(np.percentile(v_img[y:y + t.shape[0], x:x + t.shape[1]][mask], 80))
+            if v < NOT_A_BUILDING * vivid:
+                continue
+            taken.append((x, y))
             found.append((name, int(cx), int(cy), v, v < FADED * vivid))
     return found
 
