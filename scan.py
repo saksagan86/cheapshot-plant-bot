@@ -1,0 +1,246 @@
+#!/usr/bin/env python3
+"""Treasure scan: look at many places in Cheapshot and list the ones with capturable
+(faded) high-level buildings - castles and up.
+
+For each place the game's own share link (csx://location?lat=..&lng=..) is opened on the phone,
+which moves only the map view (the player and GeoShim stay where they are). Set the game to its
+farthest zoom once: it keeps that zoom from link to link, and one screen then shows ~1.4 x 2.5 km.
+When the map has settled, the buildings it knows (images/scan/*.png: castle, Japanese castle,
+Acropolis...) are found on the screenshot. A capturable building is drawn faded: an active
+player's castle is drawn at full brightness, a capturable one at ~74 % (active ones
+measured >= 90 %, also under a neighbour's red glow). Places with faded ones are saved with a
+marked screenshot to logs/scan/<run>/ (report.html lists them with their links).
+
+Nothing is tapped. The game is never started: while it is closed (or the phone is locked) the
+scan waits.
+
+    python scan.py --links-file links.txt          # any text holding csx:// links or "lat,lng"
+    python scan.py --area 55.91,-4.43 --radius-km 5  # a grid of screens around a point
+"""
+import argparse
+import asyncio
+import csv
+import glob
+import html
+import math
+import os
+import re
+import signal
+import subprocess
+import time
+
+import cv2
+import numpy as np
+from pymobiledevice3.lockdown import create_using_usbmux
+from pymobiledevice3.services.screenshot import ScreenshotService
+
+import device
+import screen
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+TEMPLATES = os.path.join(HERE, "images", "scan")
+LEVELS = {"castle": "120", "jcastle": "130", "acropolis": "140"}   # what the user told us
+MATCH = 0.62          # template match score for "this is that building"
+FADED = 0.85          # brighter than this share of the vivid template = an active player's
+SCREEN_KM = (1.2, 2.2)  # grid step east-west / north-south: one far-zoom screen, a little overlap
+TOP, BOTTOM = 140, 1600   # map area of the screenshot (below the HUD, above the profile bar)
+SETTLE_MIN, SETTLE_MAX = 2.5, 15.0
+
+
+def log(*a):
+    print(time.strftime("%H:%M:%S"), *a, flush=True)
+
+
+def load_templates():
+    out = {}
+    for path in sorted(glob.glob(os.path.join(TEMPLATES, "*.png"))):
+        name = os.path.splitext(os.path.basename(path))[0]
+        bgr = cv2.imread(path)
+        g = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+        mask = g > 120                      # the building itself, not the dark map around it
+        out[name] = (g, mask, float(np.percentile(bgr.max(axis=2)[mask], 80)))
+    return out
+
+
+def find_buildings(img, templates):
+    """[(name, x, y, brightness, faded)] for every known building on the screenshot."""
+    g = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    # brightness = the brightest colour channel: a faded building is dimmer in all of them, while
+    # one lit by a neighbour's red glow (Statue of Liberty torches) stays bright in red
+    v_img = img.max(axis=2)
+    found = []
+    for name, (t, mask, vivid) in templates.items():
+        r = cv2.matchTemplate(g, t, cv2.TM_CCOEFF_NORMED)
+        r[:TOP] = 0
+        r[BOTTOM - t.shape[0]:] = 0
+        ys, xs = np.where(r > MATCH)
+        taken = []
+        for y, x in sorted(zip(ys, xs), key=lambda p: -r[p]):
+            if any(abs(x - a) < 16 and abs(y - b) < 16 for a, b in taken):
+                continue
+            cx, cy = x + t.shape[1] // 2, y + t.shape[0] // 2
+            if screen._in_panel(cx, cy):
+                continue
+            taken.append((x, y))
+            v = float(np.percentile(v_img[y:y + t.shape[0], x:x + t.shape[1]][mask], 80))
+            found.append((name, int(cx), int(cy), v, v < FADED * vivid))
+    return found
+
+
+def places_from_text(text):
+    """csx:// links and plain "lat,lng" pairs in any text, in order."""
+    out = []
+    for m in re.finditer(r"lat=(-?\d+(?:\.\d+)?)&lng=(-?\d+(?:\.\d+)?)|(-?\d{1,2}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)", text):
+        lat, lng = (m.group(1), m.group(2)) if m.group(1) else (m.group(3), m.group(4))
+        out.append((float(lat), float(lng)))
+    return out
+
+
+def grid(lat, lng, radius_km):
+    """Screen centres covering a circle, nearest first."""
+    dx, dy = SCREEN_KM
+    n = int(radius_km / min(dx, dy)) + 1
+    pts = []
+    for j in range(-n, n + 1):
+        for i in range(-n, n + 1):
+            e, nn = i * dx, j * dy
+            if math.hypot(e, nn) <= radius_km + 0.5 * dx:
+                pts.append((math.hypot(e, nn), lat + nn / 110.574, lng + e / (111.320 * math.cos(math.radians(lat)))))
+    return [(a, b) for _, a, b in sorted(pts)]
+
+
+def link(lat, lng):
+    return f"csx://location?lat={lat:.6f}&lng={lng:.6f}"
+
+
+def ssh(command):
+    return subprocess.run(device.SSH + [command], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                          text=True, timeout=20)
+
+
+LOCKED = ("/usr/bin/python3 -c \"import ctypes;c=ctypes.CDLL(None);t=ctypes.c_int();s=ctypes.c_uint64();"
+          "c.notify_register_check(b'com.apple.springboard.lockstate',ctypes.byref(t));"
+          "c.notify_get_state(t,ctypes.byref(s));print(s.value)\"")
+
+
+def phone_ready():
+    """None when the game runs and the phone is unlocked, else why not."""
+    if ssh(f"{device.KILLALL} -0 {device.GAME_PROCESS}").returncode != 0:
+        return "Cheapshot is closed"
+    if ssh(LOCKED).stdout.strip() not in ("", "0"):
+        return "the phone is locked"
+    return None
+
+
+async def settled(shots, t0):
+    prev, still = None, 0
+    while True:
+        img = cv2.imdecode(np.frombuffer(await shots.take_screenshot(), np.uint8), cv2.IMREAD_COLOR)
+        if prev is not None and float(np.abs(img.astype(np.int16) - prev).mean()) < 0.05:
+            still += 1
+            if still >= 2 and time.time() - t0 >= SETTLE_MIN:
+                return img
+        else:
+            still = 0
+        if time.time() - t0 > SETTLE_MAX:
+            return img
+        prev = img.astype(np.int16)
+
+
+def report(run_dir, hits):
+    rows = []
+    for h in hits:
+        rows.append(f"<tr><td>{h['n']}</td><td><a href=\"{html.escape(h['link'])}\">{html.escape(h['link'])}</a>"
+                    f"<br>{html.escape(h['summary'])}</td><td><a href=\"{h['image']}\"><img src=\"{h['image']}\" width=\"240\"></a></td></tr>")
+    with open(os.path.join(run_dir, "report.html"), "w") as f:
+        f.write("<!doctype html><meta charset=utf-8><title>Treasure scan</title>"
+                "<style>body{font:14px system-ui;background:#111;color:#eee}a{color:#8cf}td{padding:6px;vertical-align:top}</style>"
+                f"<h2>{len(hits)} places with faded high-level buildings</h2><table>{''.join(rows)}</table>")
+
+
+async def main(args):
+    templates = load_templates()
+    if args.links_file:
+        with open(args.links_file) as f:
+            places = places_from_text(f.read())
+    elif args.area:
+        lat, lng = (float(v) for v in args.area.split(","))
+        places = grid(lat, lng, args.radius_km)
+    else:
+        places = places_from_text(" ".join(args.links))
+    if not places:
+        log("no places given (csx:// links, lat,lng pairs, or --area)")
+        return
+    run_dir = os.path.join(HERE, "logs", "scan", time.strftime("%Y%m%d-%H%M%S"))
+    os.makedirs(run_dir, exist_ok=True)
+    stop = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        loop.add_signal_handler(sig, stop.set)
+    log(f"scanning {len(places)} places ({', '.join(templates)}); results in {run_dir}")
+    hits = []
+    lockdown = await create_using_usbmux(serial=await device.farm_phone_udid())
+    with open(os.path.join(run_dir, "hits.csv"), "w", newline="") as fcsv:
+      async with ScreenshotService(lockdown) as shots:
+        out = csv.writer(fcsv)
+        out.writerow(["n", "link", "faded", "active", "image"])
+        for n, (lat, lng) in enumerate(places, 1):
+            if stop.is_set():
+                break
+            waited = False
+            while (why := phone_ready()) and not stop.is_set():
+                if not waited:
+                    log(f"{why} - waiting (the scan never opens the game)")
+                    waited = True
+                await asyncio.sleep(10)
+            if stop.is_set():
+                break
+            url = link(lat, lng)
+            t0 = time.time()
+            ssh(f'{device.UIOPEN} --url "{url}"')
+            img = await settled(shots, t0)
+            found = find_buildings(img, templates)
+            faded = [b for b in found if b[4]]
+            count = lambda bs: ", ".join(f"{sum(1 for b in bs if b[0] == k)} {k}"
+                                         for k in templates if any(b[0] == k for b in bs))
+            line = f"{n}/{len(places)} {url}  faded: {count(faded) or '-'}  active: {count([b for b in found if not b[4]]) or '-'}"
+            if len(faded) >= args.min_faded:
+                for name, x, y, v, fd in found:
+                    cv2.circle(img, (x, y), 24, (0, 0, 255) if fd else (0, 200, 0), 3)
+                image = f"{n:04d}.jpg"
+                cv2.imwrite(os.path.join(run_dir, image), img, [cv2.IMWRITE_JPEG_QUALITY, 80])
+                summary = f"faded {count(faded)} (levels ~{', '.join(LEVELS.get(k, '?') for k in templates if any(b[0] == k for b in faded))})"
+                hits.append({"n": n, "link": url, "summary": summary, "image": image})
+                out.writerow([n, url, count(faded), count([b for b in found if not b[4]]), image])
+                fcsv.flush()
+                report(run_dir, hits)
+                log("HIT " + line)
+            else:
+                log(line)
+            if args.pause_every and n % args.pause_every == 0 and n < len(places):
+                log(f"pause {args.pause_sec} s")
+                try:
+                    await asyncio.wait_for(stop.wait(), args.pause_sec)
+                except asyncio.TimeoutError:
+                    pass
+            else:
+                try:
+                    await asyncio.wait_for(stop.wait(), args.delay)
+                except asyncio.TimeoutError:
+                    pass
+    report(run_dir, hits)
+    log(f"done: {len(hits)} places with faded high-level buildings - {os.path.join(run_dir, 'report.html')}")
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("links", nargs="*", help="csx:// links or lat,lng pairs")
+    ap.add_argument("--links-file", help="a text file holding csx:// links or lat,lng pairs")
+    ap.add_argument("--area", help="LAT,LNG: scan a grid of screens around this point")
+    ap.add_argument("--radius-km", type=float, default=3.0, help="grid radius for --area")
+    ap.add_argument("--min-faded", type=int, default=1, help="faded buildings needed to list a place")
+    ap.add_argument("--delay", type=float, default=2.0, help="seconds between places")
+    ap.add_argument("--pause-every", type=int, default=50, help="take a break after this many places")
+    ap.add_argument("--pause-sec", type=float, default=60.0, help="length of that break")
+    ap.add_argument("--controller", help="ignored (the panel passes it to every bot)")
+    asyncio.run(main(ap.parse_args()))

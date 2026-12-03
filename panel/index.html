@@ -85,6 +85,7 @@
               <option value="farm-empty">Farm – empty spots only</option>
               <option value="farm-upgrade">Farm – upgrade low-level plants only</option>
               <option value="go-home" hidden>Going home</option>
+              <option value="scan" hidden>Treasure scan</option>
               <option value="steal-hold">Hold Steal – keep Steal pressed on the building I select (no walking)</option>
             </select>
             <label for="botSpeed">Bot speed:</label>
@@ -99,6 +100,22 @@
               <button id="botStop" disabled>Stop bot</button>
             </div>
             <p class="small" id="botState">No bot running.</p>
+          </fieldset>
+          <fieldset><legend>Treasure scan</legend>
+            <p class="small">Looks at each place in the game (map view only, the player stays put) and lists the ones with
+              faded = capturable castles and up. Set Cheapshot to its farthest zoom first. Nothing is tapped.</p>
+            <label for="scanLinks">csx:// links or lat,lng pairs (any text, one or many):</label>
+            <textarea id="scanLinks" rows="4" style="width:100%" placeholder="csx://location?lat=55.9138&amp;lng=-4.4321"></textarea>
+            <div class="actions"><button class="primary" id="scanLinksStart">Scan these links</button></div>
+            <label for="scanRadius">Or scan a grid of screens around the map centre:</label>
+            <select id="scanRadius">
+              <option value="2">2 km radius (~11 screens, ~1 min)</option>
+              <option value="5" selected>5 km radius (~37 screens, ~4 min)</option>
+              <option value="10">10 km radius (~130 screens, ~15 min)</option>
+              <option value="20">20 km radius (~510 screens, ~1 h)</option>
+            </select>
+            <div class="actions"><button id="scanAreaStart">Scan around map centre</button>
+              <a href="/scan/latest/report.html" target="_blank" class="small">Open last report</a></div>
           </fieldset>
           <fieldset><legend>Home</legend>
             <p class="small" id="homeState">No home point set.</p>
@@ -834,6 +851,22 @@
         byId('botState').textContent = 'Stopping bot…';
         try { await api('/api/bot/stop', {}); } catch (e) { status.textContent = 'Bot stop failed: ' + e.message; }
         await pollBot();
+      };
+      // ---- Treasure scan -------------------------------------------------------------------
+      async function startScan(scan) {
+        try {
+          if (botRunning) {
+            if (!confirm('A bot is running. Stop it and start the scan?')) return;
+            await api('/api/bot/stop', {});
+          }
+          await api('/api/bot/start', { mode: 'scan', scan });
+          setPinMode(false); await pollBot();
+        } catch (e) { status.textContent = 'Scan failed: ' + e.message; }
+      }
+      byId('scanLinksStart').onclick = () => startScan({ links: byId('scanLinks').value });
+      byId('scanAreaStart').onclick = () => {
+        const c = map.getCenter();
+        startScan({ area: [c.lat, c.lng], radiusKm: Number(byId('scanRadius').value) });
       };
       // ---- Home ---------------------------------------------------------------------------
       let homePickMode = false;

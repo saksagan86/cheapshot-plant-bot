@@ -4,7 +4,7 @@
 // route API, so every location change goes through one place and shows on the map.
 import http from 'node:http';
 import { readFile } from 'node:fs/promises';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
@@ -30,6 +30,9 @@ const BOT_PYTHON = process.env.PLANTBOT_PYTHON ||
 const BOT_MODES = { 'farm-auto': 'auto', 'farm-empty': 'empty', 'farm-upgrade': 'upgrade' };
 const HOLD_STEAL = 'steal-hold';   // steal.py: keeps Steal pressed on the building you selected
 const GO_HOME = 'go-home';         // farm.py --go-home: travel to the saved home point and stand there
+const SCAN = 'scan';               // scan.py: open csx:// links, list places with faded high-level buildings
+const SCAN_LINKS = fileURLToPath(new URL('./scan-links.txt', import.meta.url));   // local only (.gitignore)
+const SCAN_DIR = fileURLToPath(new URL('../logs/scan/', import.meta.url));
 const HOME_FILE = new URL('./home.json', import.meta.url);   // local only, never committed (.gitignore)
 function readHome() {
   try { return JSON.parse(readFileSync(HOME_FILE, 'utf8')); } catch { return null; }
@@ -263,12 +266,27 @@ function botLog(line) {
   if (bot.log.length > 200) bot.log.splice(0, bot.log.length - 200);
 }
 function botRunning() { return Boolean(bot.child); }
-function startBot(mode, speedRange, driveTo, driveAfterMin, stopAfterDrive, travel, homeStop) {
+function startBot(mode, speedRange, driveTo, driveAfterMin, stopAfterDrive, travel, homeStop, scan) {
   if (botRunning()) throw Error('A bot is already running; stop it first');
-  if (!BOT_MODES[mode] && mode !== HOLD_STEAL && mode !== GO_HOME) throw Error('Unknown bot mode');
+  if (!BOT_MODES[mode] && mode !== HOLD_STEAL && mode !== GO_HOME && mode !== SCAN) throw Error('Unknown bot mode');
   if (activeRoute()) throw Error('Cancel the active route first');
   const args = mode === HOLD_STEAL ? ['-u', 'steal.py']
+    : mode === SCAN ? ['-u', 'scan.py']
     : ['-u', 'farm.py', '--controller', 'http://' + HOST + ':' + PORT];
+  if (mode === SCAN) {
+    if (!scan || typeof scan !== 'object') throw Error('Give links or an area to scan');
+    if (Array.isArray(scan.area)) {
+      const [alat, alon] = scan.area;
+      coord(alat, alon);
+      numeric(scan.radiusKm, 0.5, 50, 'scan radius');
+      args.push('--area', alat + ',' + alon, '--radius-km', String(scan.radiusKm));
+    } else {
+      if (typeof scan.links !== 'string' || !/lat=|\d\.\d+\s*,/.test(scan.links)) throw Error('No csx:// links or lat,lng pairs given');
+      if (scan.links.length > 500000) throw Error('Too many links at once');
+      writeFileSync(SCAN_LINKS, scan.links);
+      args.push('--links-file', SCAN_LINKS);
+    }
+  }
   if (BOT_MODES[mode]) args.push('--mode', BOT_MODES[mode]);
   if (mode === GO_HOME) {
     const home = readHome();
@@ -278,7 +296,7 @@ function startBot(mode, speedRange, driveTo, driveAfterMin, stopAfterDrive, trav
     if (homeStop === true) args.push('--home-stop');
   }
   bot.speedRange = null;
-  if (mode !== HOLD_STEAL && !(mode === GO_HOME && travel === 'car') && Array.isArray(speedRange)) {
+  if (mode !== HOLD_STEAL && mode !== SCAN && !(mode === GO_HOME && travel === 'car') && Array.isArray(speedRange)) {
     const [lo, hi] = speedRange;
     numeric(lo, 1, 60, 'bot speed'); numeric(hi, lo, 60, 'bot speed');
     args.push('--speed-min', String(lo), '--speed-max', String(hi));
@@ -451,6 +469,16 @@ http.createServer(async (req, res) => {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
       return res.end(await readFile(PAGE));
     }
+    if (req.method === 'GET' && path.startsWith('/scan/latest/')) {   // the newest scan's report and pictures
+      const file = path.slice('/scan/latest/'.length);
+      const runs = existsSync(SCAN_DIR) ? readdirSync(SCAN_DIR).filter(d => /^\d{8}-\d{6}$/.test(d)).sort() : [];
+      if (!runs.length || !/^[\w-]+\.(html|jpg)$/.test(file)) return respond(res, 404, { error: 'No scan report' });
+      const full = SCAN_DIR + runs[runs.length - 1] + '/' + file;
+      if (!existsSync(full)) return respond(res, 404, { error: 'No scan report yet' });
+      res.writeHead(200, { 'Content-Type': file.endsWith('.html') ? 'text/html; charset=utf-8' : 'image/jpeg',
+                           'Cache-Control': 'no-store' });
+      return res.end(await readFile(full));
+    }
     if (req.method === 'GET' && path === '/api/health') {
       return respond(res, 200, { dryRun: DRY_RUN, configured: DRY_RUN || Boolean(TARGET) });
     }
@@ -472,13 +500,13 @@ http.createServer(async (req, res) => {
       return respond(res, 200, {
         running: botRunning(), mode: bot.mode, startedAt: bot.startedAt,
         position: bot.position, enabled: bot.enabled, log: bot.log.slice(-40), speedRange: bot.speedRange,
-        modes: [...Object.keys(BOT_MODES), HOLD_STEAL, GO_HOME]
+        modes: [...Object.keys(BOT_MODES), HOLD_STEAL, GO_HOME, SCAN]
       });
     }
     if (req.method === 'POST' && path === '/api/bot/start') {
       const body = await jsonBody(req);
       startBot(body.mode, body.speedRange, body.driveTo, body.driveAfterMin, body.stopAfterDrive,
-               body.travel, body.homeStop);
+               body.travel, body.homeStop, body.scan);
       return respond(res, 200, { ok: true });
     }
     if (req.method === 'GET' && path === '/api/home') {
