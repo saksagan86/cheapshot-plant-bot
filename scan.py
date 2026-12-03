@@ -251,6 +251,16 @@ async def settled(shots, t0):
         prev = img.astype(np.int16)
 
 
+LIGHT_BG = np.array([192, 211, 217])   # BGR of the light ("white") map style's land
+
+
+def light_map(img):
+    """True when Cheapshot shows its light map style: the pictures and the faded test are made
+    for the dark one (on the light one faded and active castles are too close to tell apart)."""
+    a = img[TOP:BOTTOM].astype(np.int16)
+    return (a.max(axis=2) < 60).mean() < 0.06 and (np.abs(a - LIGHT_BG).sum(axis=2) < 45).mean() > 0.12
+
+
 def faded_count(h):
     """How many faded buildings a hit has (from its summary: "... faded 13 castle, 2 jcastle ...")."""
     m = re.search(r"faded ([^(]*)", h["summary"])
@@ -329,6 +339,19 @@ async def main(args):
             t0 = time.time()
             ssh(f'{device.UIOPEN} --url "{url}"')
             img = await settled(shots, t0)
+            told = False
+            while light_map(img) and not stop.is_set():
+                if not told:
+                    log("the map is in the light style - set Cheapshot's map back to dark "
+                        "(the scan only works on it); waiting")
+                    told = True
+                try:
+                    await asyncio.wait_for(stop.wait(), 10)
+                except asyncio.TimeoutError:
+                    pass
+                img = await settled(shots, time.time())
+            if stop.is_set():
+                break
             found = find_buildings(img, templates)
             faded = [b for b in found if b[4]]
             count = lambda bs: ", ".join(f"{sum(1 for b in bs if b[0] == k)} {k}"
