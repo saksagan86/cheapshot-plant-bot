@@ -8,3 +8,4 @@ data/*.pickle
 # GeoNames towns for the world scan (download, see README)
 data/cities1000.txt
 data/countryInfo.txt
+data/hotels/

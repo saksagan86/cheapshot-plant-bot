@@ -219,6 +219,18 @@ waits while the light one is on). Download the town list once:
 
 Without the panel: `python scan.py --world EU --min-pop 5000 [--countries NL,BE]`.
 
+**Holiday spots** (region "holiday spots", or "Europe, then the holiday spots"): tourists build
+high in their hotel and leave after the summer. Every screen with 3+ hotels or resorts
+(OpenStreetMap) is scanned, Turkey, Egypt, Greece, Cyprus, Bulgaria first, then Albania,
+Montenegro, Croatia, Malta, Portugal, Spain, Italy: ~5,300 screens, ~12 h plus following. Faded
+fields there are followed like in a town. Download the hotel lists once (OpenStreetMap is often
+busy; it retries):
+
+    python3 scan.py --fetch-hotels [--countries TR,GR]
+
+Without the panel: `python scan.py --world HOLIDAY [--min-hotels 3] [--countries TR]` or
+`--world EU+HOLIDAY`. Hotel data © OpenStreetMap contributors (ODbL).
+
 ## Go home (panel)
 
 Bot tab → **Home**: save the home point once ("Set home = current position" or "Pick home on

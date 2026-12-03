@@ -276,7 +276,8 @@ function startBot(mode, speedRange, driveTo, driveAfterMin, stopAfterDrive, trav
   if (mode === SCAN) {
     if (!scan || typeof scan !== 'object') throw Error('Give links or an area to scan');
     if (scan.world) {
-      if (!['EU', 'NA', 'SA', 'AS', 'AF', 'OC', 'ALL'].includes(scan.world)) throw Error('Unknown region');
+      if (typeof scan.world !== 'string' || !scan.world.split('+').every(r =>
+        ['EU', 'NA', 'SA', 'AS', 'AF', 'OC', 'ALL', 'HOLIDAY'].includes(r))) throw Error('Unknown region');
       numeric(scan.minPop, 1000, 10000000, 'smallest town');
       args.push('--world', scan.world, '--min-pop', String(Math.round(scan.minPop)));
       if (scan.countries) {

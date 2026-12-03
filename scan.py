@@ -26,6 +26,11 @@ screen with many faded ones (ABANDONED) is followed: its neighbours are scanned,
 the faded field goes on, before the next town. Screens are snapped to a world grid so nothing is
 scanned twice, and every scanned screen (and the follow queue) is remembered in logs/scan/world/:
 stopping and starting again carries on where it stopped. Its hits pile up there (report.html).
+
+Holiday spots (--world HOLIDAY, or EU+HOLIDAY for Europe first): tourists build high in their hotel
+and leave after the summer. Every screen with MIN_HOTELS+ hotels or resorts (OpenStreetMap, saved
+in data/hotels/ by --fetch-hotels) is scanned, Turkey, Egypt and Greece first; faded fields found
+there are followed like in a town.
 """
 import argparse
 import collections
@@ -39,6 +44,8 @@ import re
 import signal
 import subprocess
 import time
+import urllib.parse
+import urllib.request
 
 import cv2
 import numpy as np
@@ -70,6 +77,11 @@ WORLD_DIR = os.path.join(HERE, "logs", "scan", "world")
 CITIES = os.path.join(HERE, "data", "cities1000.txt")
 COUNTRIES = os.path.join(HERE, "data", "countryInfo.txt")
 CONTINENTS = ("EU", "NA", "SA", "AS", "AF", "OC")
+HOTELS = os.path.join(HERE, "data", "hotels")
+# where Russian and British tourists go first, then the rest of the Mediterranean
+HOLIDAY_COUNTRIES = ("TR", "EG", "GR", "CY", "BG", "AL", "ME", "HR", "MT", "PT", "ES", "IT")
+MIN_HOTELS = 3        # hotels on a screen to scan it (3+: ~5,300 screens in those countries, 1+: ~24,000)
+OVERPASS = ("https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter")
 MATCH = 0.62          # template match score for "this is that building"
 FADED = 0.85
 MIN_CONTRAST = 0.4      # a building has edges: flat map (park, river) matched by shape alone has far
@@ -257,6 +269,71 @@ def world_towns(region, min_pop, countries):
     return [(f"{name} ({cc})", probes(lat, lng, pop)) for pop, lat, lng, name, cc in towns]
 
 
+def fetch_hotels(countries):
+    """Download the hotels and resorts of each country from OpenStreetMap into data/hotels/<CC>.csv."""
+    os.makedirs(HOTELS, exist_ok=True)
+    for cc in countries:
+        q = (f'[out:csv(::lat,::lon;false)][timeout:300];area["ISO3166-1"="{cc}"][admin_level=2]->.a;'
+             'nwr[tourism~"^(hotel|resort)$"](area.a);out center;')
+        for attempt in range(8):
+            url = OVERPASS[attempt % len(OVERPASS)]
+            try:
+                req = urllib.request.Request(url, urllib.parse.urlencode({"data": q}).encode(),
+                                             {"User-Agent": "cheapshot-plant-bot"})
+                text = urllib.request.urlopen(req, timeout=330).read().decode()
+            except OSError as e:
+                text = str(e)
+            if text[:1].isdigit():
+                with open(os.path.join(HOTELS, cc + ".csv"), "w") as f:
+                    f.write(text)
+                log(f"{cc}: {text.count(chr(10))} hotels")
+                break
+            log(f"{cc}: OpenStreetMap is busy ({text.strip()[:60]}), trying again")
+            time.sleep(15)
+        else:
+            raise SystemExit(f"{cc}: could not download the hotels, try again later")
+
+
+def holiday_spots(min_hotels, countries):
+    """[(name, cells)] for screens with min_hotels+ hotels, grouped by the nearest town, the busiest
+    spot of each country first (countries in HOLIDAY_COUNTRIES order)."""
+    wanted = [c.strip().upper() for c in countries.split(",")] if countries else HOLIDAY_COUNTRIES
+    missing = [cc for cc in wanted if not os.path.exists(os.path.join(HOTELS, cc + ".csv"))]
+    if missing:
+        raise SystemExit(f"no hotel list for {','.join(missing)}: run  python3 scan.py --fetch-hotels  first")
+    near = collections.defaultdict(list)          # (lat, lng) rounded -> [(name, cc, lat, lng)]
+    if os.path.exists(CITIES):
+        with open(CITIES, encoding="utf8") as f:
+            for line in f:
+                c = line.split("\t")
+                if c[8] in wanted:
+                    la, ln = float(c[4]), float(c[5])
+                    near[(round(la), round(ln))].append((c[1], la, ln))
+
+    def town(la, ln, cc):
+        best = min((p for dx in (-1, 0, 1) for dy in (-1, 0, 1) for p in near[(round(la) + dx, round(ln) + dy)]),
+                   key=lambda p: (p[1] - la) ** 2 + ((p[2] - ln) * math.cos(math.radians(la))) ** 2, default=None)
+        return f"{best[0] if best else f'{la:.2f},{ln:.2f}'} hotels ({cc})"
+
+    out = []
+    for cc in wanted:
+        hotels = collections.Counter()
+        with open(os.path.join(HOTELS, cc + ".csv")) as f:
+            for line in f:
+                p = line.split("\t")
+                try:
+                    hotels[cell(float(p[0]), float(p[1]))] += 1
+                except (ValueError, IndexError):
+                    pass
+        spots = collections.defaultdict(list)
+        for key, n in hotels.most_common():
+            if n >= min_hotels:
+                spots[town(*cell_centre(*key), cc)].append((n, key))
+        out += [(name, [k for _, k in cells])
+                for name, cells in sorted(spots.items(), key=lambda s: -sum(n for n, _ in s[1]))]
+    return out
+
+
 class WorldPlan:
     """Which screen next: screens around an abandoned field first, then the next town's probes."""
 
@@ -431,10 +508,14 @@ async def main(args):
         if os.path.exists(visited_file):
             with open(visited_file) as f:
                 visited = {tuple(int(v) for v in l.split(",")) for l in f if "," in l}
-        towns = world_towns(args.world.upper(), args.min_pop, args.countries)
+        towns = []
+        for region in args.world.upper().split("+"):
+            towns += (holiday_spots(args.min_hotels, args.countries) if region == "HOLIDAY"
+                      else world_towns(region, args.min_pop, args.countries))
         plan = WorldPlan(towns, visited, os.path.join(WORLD_DIR, "follow.txt"))
         log(f"world scan {args.world.upper()} (towns of {args.min_pop}+ people"
-            f"{', ' + args.countries if args.countries else ''}): {len(towns)} towns, "
+            + (f", holiday spots with {args.min_hotels}+ hotels" if "HOLIDAY" in args.world.upper() else "")
+            + f"{', ' + args.countries if args.countries else ''}): {len(towns)} towns/spots, "
             f"{len(visited)} screens done before, {len(plan.follow)} queued to follow")
         places = None
     elif args.links_file:
@@ -571,7 +652,10 @@ if __name__ == "__main__":
     ap.add_argument("--links-file", help="a text file holding csx:// links or lat,lng pairs")
     ap.add_argument("--area", help="LAT,LNG: scan a grid of screens around this point")
     ap.add_argument("--radius-km", type=float, default=3.0, help="grid radius for --area")
-    ap.add_argument("--world", help="scan every town of a continent: " + ", ".join(CONTINENTS) + " or ALL")
+    ap.add_argument("--world", help="scan every town of a continent: " + ", ".join(CONTINENTS) + " or ALL; "
+                    "HOLIDAY for hotel spots; join with + (EU+HOLIDAY: Europe, then the hotels)")
+    ap.add_argument("--min-hotels", type=int, default=MIN_HOTELS, help="holiday scan: hotels on a screen to scan it")
+    ap.add_argument("--fetch-hotels", action="store_true", help="download the hotel lists for the holiday scan and exit")
     ap.add_argument("--min-pop", type=int, default=5000, help="world scan: smallest town (people)")
     ap.add_argument("--countries", help="world scan: only these countries, e.g. NL,BE,DE")
     ap.add_argument("--min-faded", type=int, default=1, help="faded buildings needed to list a place")
@@ -579,4 +663,8 @@ if __name__ == "__main__":
     ap.add_argument("--pause-every", type=int, default=50, help="take a break after this many places")
     ap.add_argument("--pause-sec", type=float, default=60.0, help="length of that break")
     ap.add_argument("--controller", help="ignored (the panel passes it to every bot)")
-    asyncio.run(main(ap.parse_args()))
+    a = ap.parse_args()
+    if a.fetch_hotels:
+        fetch_hotels([c.strip().upper() for c in a.countries.split(",")] if a.countries else HOLIDAY_COUNTRIES)
+    else:
+        asyncio.run(main(a))

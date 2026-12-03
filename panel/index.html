@@ -113,6 +113,8 @@
               <option value="AF">Africa</option>
               <option value="OC">Oceania</option>
               <option value="ALL">the whole world</option>
+              <option value="HOLIDAY">holiday spots (screens with 3+ hotels: Turkey, Egypt, Greece ... Spain, Italy)</option>
+              <option value="EU+HOLIDAY">Europe, then the holiday spots</option>
             </select>
             <select id="worldMinPop" title="smallest place to look at">
               <option value="1000">with 1,000+ people (villages too)</option>
@@ -127,7 +129,9 @@
               a player quit (many faded stone heads / mountains) it follows the faded field screen by screen to find
               the valuable buildings in it, then goes on. Stop any time: the next start carries on where it stopped
               (screens already looked at are skipped, also across regions). Europe 20,000+ people: ~6,000 towns, ~15 h
-              plus following.</p>
+              plus following. Holiday spots: every screen with 3+ hotels (tourists build high in their hotel and
+              leave after the summer), ~5,300 screens, ~12 h; download the hotel lists once with
+              <code>python3 scan.py --fetch-hotels</code>.</p>
             <label for="scanLinks">csx:// links or lat,lng pairs (any text, one or many):</label>
             <textarea id="scanLinks" rows="4" style="width:100%" placeholder="csx://location?lat=55.9138&amp;lng=-4.4321"></textarea>
             <div class="actions"><button class="primary" id="scanLinksStart">Scan these links</button></div>
