@@ -18,13 +18,17 @@ scan waits.
     python scan.py --area 55.91,-4.43 --radius-km 5  # a grid of screens around a point
     python scan.py --world EU --min-pop 5000          # every town of a continent, biggest first
 
-World scan: towns and villages from GeoNames (data/cities1000.txt, every place with 1000+ people;
-see README), biggest first; a town gets one screen, a city a grid of screens that grows with its
-size. Screens are snapped to a world grid so neighbouring towns don't scan the same ground twice,
-and every scanned screen is remembered (logs/scan/world/visited.txt): stopping and starting again
-carries on where it stopped. Its hits pile up in logs/scan/world/ (report.html).
+World scan ("probe and follow"): towns and villages from GeoNames (data/cities1000.txt, every
+place with 1000+ people; see README), biggest first. Each town is probed with a few screens (1 for
+a town, 5 for a city of 100,000+, 9 for 500,000+). A player who quit leaves a big field of faded cheap
+buildings (stone heads, mountains: images/scan/hint/) with the valuable ones somewhere in it, so a
+screen with many faded ones (ABANDONED) is followed: its neighbours are scanned, and theirs while
+the faded field goes on, before the next town. Screens are snapped to a world grid so nothing is
+scanned twice, and every scanned screen (and the follow queue) is remembered in logs/scan/world/:
+stopping and starting again carries on where it stopped. Its hits pile up there (report.html).
 """
 import argparse
+import collections
 import asyncio
 import csv
 import glob
@@ -46,7 +50,18 @@ import screen
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TEMPLATES = os.path.join(HERE, "images", "scan")
-LEVELS = {"castle": "120", "jcastle": "130", "acropolis": "140", "tokyotower": "150"}   # what the user told us
+LEVELS = {"fuji": "110", "castle": "120", "jcastle": "130", "acropolis": "140", "tokyotower": "150"}   # what the user told us
+# Cheap buildings that show where a player quit (stone head 80-89, pointy mountain 90-100, snowy
+# mountain 100-109) and the Japanese mountain (110). Matched in colour (in grey, pine trees look like
+# mountains: they score up to 0.73, the real ones 0.79+); "<type>_faded.png" is a faded picture of
+# the same type. Faded = dimmer than this share of the active picture: measured snowy 177 vs 217,
+# brown 167 vs 192; in Scotland's abandoned base 300-480 of them per screen, in active cities <= 15.
+HINTS = os.path.join(TEMPLATES, "hint")
+HINT_MATCH = 0.76
+HINT_FADED = {"moai": 0.88, "mountain": 0.9, "snowy": 0.9, "fuji": 0.88}
+ABANDONED = 25        # faded cheap buildings on one screen = a player quit here: follow it
+FUJI_MIN = 3          # faded Japanese mountains on a screen to list it (a single one can be a mismatch)
+FOLLOW_CAP = 400      # screens followed per town at most
 WORLD_DIR = os.path.join(HERE, "logs", "scan", "world")
 CITIES = os.path.join(HERE, "data", "cities1000.txt")
 COUNTRIES = os.path.join(HERE, "data", "countryInfo.txt")
@@ -55,7 +70,7 @@ MATCH = 0.62          # template match score for "this is that building"
 FADED = 0.85
 MIN_CONTRAST = 0.4      # a building has edges: flat map (park, river) matched by shape alone has far
                         # less (seen 0.26 at a false headstone; real ones 0.41 and up, faded castles ~0.6)
-NOT_A_BUILDING = 0.55   # darker than this = a similar shape on the dark map, not a building (seen: 0.19)          # brighter than this share of the vivid template = an active player's
+NOT_A_BUILDING = 0.55   # darker than this = a similar shape on the dark map, not a building (seen: 0.19)
 SCREEN_KM = (1.2, 2.2)  # grid step east-west / north-south: one far-zoom screen, a little overlap
 TOP, BOTTOM = 140, 1600   # map area of the screenshot (below the HUD, above the profile bar)
 SETTLE_MIN, SETTLE_MAX = 2.5, 15.0
@@ -103,6 +118,46 @@ def find_buildings(img, templates):
     return found
 
 
+def load_hints():
+    out = {}
+    for path in sorted(glob.glob(os.path.join(HINTS, "*.png"))):
+        out[os.path.splitext(os.path.basename(path))[0]] = cv2.imread(path)
+    vivid = {}
+    for name, bgr in out.items():
+        if "_" not in name:
+            g = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+            vivid[name] = float(np.percentile(bgr.max(axis=2)[g > 90], 80))
+    return {name: (bgr, name.split("_")[0], vivid[name.split("_")[0]]) for name, bgr in out.items()}
+
+
+def find_hints(img, hints):
+    """[(type, x, y, brightness, faded)] for the cheap buildings and Japanese mountains on the screenshot."""
+    g = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    v_img = img.max(axis=2)
+    cands = []
+    for name, (t, kind, vivid) in hints.items():
+        r = cv2.matchTemplate(img, t, cv2.TM_CCOEFF_NORMED)
+        r[:TOP] = 0
+        r[BOTTOM - t.shape[0]:] = 0
+        ys, xs = np.where(r >= HINT_MATCH)
+        cands += [(float(r[y, x]), name, x, y) for y, x in zip(ys, xs)]
+    cands.sort(reverse=True)     # best match first: each spot gets the type that fits it best
+    taken, found = [], []
+    for _, name, x, y in cands:
+        t, kind, vivid = hints[name]
+        h, w = t.shape[:2]
+        cx, cy = x + w // 2, y + h // 2
+        if any(abs(cx - a) < 16 and abs(cy - b) < 16 for a, b in taken) or screen._in_panel(cx, cy):
+            continue
+        tg = cv2.cvtColor(t, cv2.COLOR_BGR2GRAY)
+        if g[y:y + h, x:x + w].std() < MIN_CONTRAST * tg.std():
+            continue
+        taken.append((cx, cy))
+        v = float(np.percentile(v_img[y:y + h, x:x + w][tg > 90], 80))
+        found.append((kind, int(cx), int(cy), v, v < HINT_FADED[kind] * vivid))
+    return found
+
+
 def places_from_text(text):
     """csx:// links and plain "lat,lng" pairs in any text, in order."""
     out = []
@@ -137,8 +192,29 @@ def cell_centre(row, col):
     return lat, col * SCREEN_KM[0] / (111.320 * max(0.05, math.cos(math.radians(lat))))
 
 
-def world_screens(region, min_pop, countries, visited):
-    """Screen cells to scan, biggest places first, each once, minus the ones already scanned."""
+def offset(lat, lng, north_km, east_km):
+    return lat + north_km / 110.574, lng + east_km / (111.320 * max(0.05, math.cos(math.radians(lat))))
+
+
+def probes(lat, lng, pop):
+    """Screens to look at first in a town: its centre, and around it for bigger places."""
+    pts = [(lat, lng)]
+    # an abandoned field is several km across (Scotland's ~5 km), so a few screens find it
+    rings = [] if pop < 100000 else [(2.5, 4)] if pop < 500000 else [(3.5, 8)]
+    for r, n in rings:
+        for i in range(n):
+            a = 2 * math.pi * i / n
+            pts.append(offset(lat, lng, r * math.cos(a), r * math.sin(a)))
+    out = []
+    for p in pts:
+        k = cell(*p)
+        if k not in out:
+            out.append(k)
+    return out
+
+
+def world_towns(region, min_pop, countries):
+    """[(name, probe cells)] biggest place first."""
     for path in (CITIES, COUNTRIES):
         if not os.path.exists(path):
             raise SystemExit(f"{path} is missing: download it from GeoNames first (see README, Treasure scan)")
@@ -162,15 +238,61 @@ def world_screens(region, min_pop, countries, visited):
                 continue
             towns.append((pop, float(c[4]), float(c[5]), c[1], c[8]))
     towns.sort(reverse=True)
-    out, seen = [], set(visited)
-    for pop, lat, lng, name, cc in towns:
-        radius = 0.0 if pop < 20000 else min(12.0, 0.8 * math.sqrt(pop / 10000))
-        for plat, plng in ([(lat, lng)] if radius == 0 else grid(lat, lng, radius)):
-            key = cell(plat, plng)
-            if key not in seen:
-                seen.add(key)
-                out.append((key, f"{name} ({cc})"))
-    return out
+    return [(f"{name} ({cc})", probes(lat, lng, pop)) for pop, lat, lng, name, cc in towns]
+
+
+class WorldPlan:
+    """Which screen next: screens around an abandoned field first, then the next town's probes."""
+
+    def __init__(self, towns, visited, follow_file):
+        self.towns, self.visited, self.follow_file = towns, visited, follow_file
+        self.ti, self.pending, self.town = 0, [], ""
+        self.follow, self.queued, self.trail = collections.deque(), set(), collections.Counter()
+        if os.path.exists(follow_file):
+            with open(follow_file) as f:
+                for line in f:
+                    row, col, name = line.rstrip("\n").split(",", 2)
+                    self._queue((int(row), int(col)), name)
+
+    def _queue(self, key, name):
+        if key not in self.visited and key not in self.queued:
+            self.queued.add(key)
+            self.follow.append((key, name))
+
+    def _save(self):
+        with open(self.follow_file, "w") as f:
+            f.writelines(f"{k[0]},{k[1]},{n}\n" for k, n in self.follow)
+
+    def next(self):
+        """(cell, town name, "follow" / "probe") or None when every town is done."""
+        while self.follow:
+            key, name = self.follow.popleft()
+            self.queued.discard(key)
+            self._save()
+            if key not in self.visited:
+                self.trail[name] += 1
+                return key, name, "follow"
+        while True:
+            while self.pending:
+                key = self.pending.pop(0)
+                if key not in self.visited:
+                    return key, self.town, "probe"
+            if self.ti >= len(self.towns):
+                return None
+            self.town, self.pending = self.towns[self.ti]
+            self.pending = list(self.pending)
+            self.ti += 1
+
+    def done(self, key, name, abandoned):
+        """A screen was scanned; abandoned = it shows a faded field, so look at its neighbours."""
+        self.visited.add(key)
+        if abandoned and self.trail[name] < FOLLOW_CAP:
+            lat, lng = cell_centre(*key)
+            for dn in (-1, 0, 1):
+                for de in (-1, 0, 1):
+                    if dn or de:
+                        self._queue(cell(*offset(lat, lng, dn * SCREEN_KM[1], de * SCREEN_KM[0])), name)
+            self._save()
 
 
 def link(lat, lng):
@@ -279,8 +401,8 @@ def report(run_dir, hits):
 
 
 async def main(args):
-    templates = load_templates()
-    world, names = bool(args.world), {}
+    templates, hints = load_templates(), load_hints()
+    world = bool(args.world)
     visited_file = os.path.join(WORLD_DIR, "visited.txt")
     if world:
         os.makedirs(WORLD_DIR, exist_ok=True)
@@ -288,11 +410,12 @@ async def main(args):
         if os.path.exists(visited_file):
             with open(visited_file) as f:
                 visited = {tuple(int(v) for v in l.split(",")) for l in f if "," in l}
-        todo = world_screens(args.world.upper(), args.min_pop, args.countries, visited)
-        places = [cell_centre(*key) for key, _ in todo]
-        names = {i: (key, name) for i, (key, name) in enumerate(todo, 1)}
+        towns = world_towns(args.world.upper(), args.min_pop, args.countries)
+        plan = WorldPlan(towns, visited, os.path.join(WORLD_DIR, "follow.txt"))
         log(f"world scan {args.world.upper()} (towns of {args.min_pop}+ people"
-            f"{', ' + args.countries if args.countries else ''}): {len(visited)} screens done before, {len(places)} to go")
+            f"{', ' + args.countries if args.countries else ''}): {len(towns)} towns, "
+            f"{len(visited)} screens done before, {len(plan.follow)} queued to follow")
+        places = None
     elif args.links_file:
         with open(args.links_file) as f:
             places = places_from_text(f.read())
@@ -301,16 +424,32 @@ async def main(args):
         places = grid(lat, lng, args.radius_km)
     else:
         places = places_from_text(" ".join(args.links))
-    if not places:
-        log("nothing (left) to scan" if world else "no places given (csx:// links, lat,lng pairs, or --area)")
+    if not world and not places:
+        log("no places given (csx:// links, lat,lng pairs, or --area)")
         return
+
+    def jobs():
+        if world:
+            last = None
+            while (j := plan.next()):
+                key, name, kind = j
+                if kind == "probe" and name != last:
+                    log(f"town {plan.ti}/{len(towns)}: {name}")
+                    last = name
+                yield cell_centre(*key), key, name, kind
+        else:
+            for p in places:
+                yield p, None, "", ""
+
     run_dir = WORLD_DIR if world else os.path.join(HERE, "logs", "scan", time.strftime("%Y%m%d-%H%M%S"))
     os.makedirs(run_dir, exist_ok=True)
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGINT, signal.SIGTERM):
         loop.add_signal_handler(sig, stop.set)
-    log(f"scanning {len(places)} places ({', '.join(templates)}); results in {run_dir}")
+    log(f"looking for faded {', '.join(list(templates) + ['fuji'])}, following faded "
+        f"{', '.join(sorted({h[1] for h in hints.values()} - {'fuji'}))}; results in {run_dir}"
+        + ("" if world else f" ({len(places)} places)"))
     hits = []
     hits_csv = os.path.join(run_dir, "hits.csv")
     if world and os.path.exists(hits_csv):
@@ -318,15 +457,17 @@ async def main(args):
             hits = [{"n": r["n"], "link": r["link"], "summary": f"{r.get('place', '')} faded {r['faded']}",
                      "image": r["image"]} for r in csv.DictReader(f)]
     new_csv = not (world and os.path.exists(hits_csv))
+    n = 0
     with open(hits_csv, "a" if world else "w", newline="") as fcsv, \
             open(visited_file if world else os.devnull, "a") as fvisited:
       async with Shots() as shots:
         out = csv.writer(fcsv)
         if new_csv:
             out.writerow(["n", "link", "faded", "active", "image", "place"])
-        for n, (lat, lng) in enumerate(places, 1):
+        for (lat, lng), key, place, kind in jobs():
             if stop.is_set():
                 break
+            n += 1
             waited = False
             while (why := phone_ready()) and not stop.is_set():
                 if not waited:
@@ -353,18 +494,30 @@ async def main(args):
             if stop.is_set():
                 break
             found = find_buildings(img, templates)
+            cheap = find_hints(img, hints)
+            fuji = [b for b in cheap if b[0] == "fuji"]
+            if sum(1 for b in fuji if b[4]) >= FUJI_MIN:
+                found += fuji
             faded = [b for b in found if b[4]]
+            cheap_faded = sum(1 for b in cheap if b[4])
+            abandoned = cheap_faded >= ABANDONED or bool(faded)
+            kinds = list(templates) + ["fuji"]
             count = lambda bs: ", ".join(f"{sum(1 for b in bs if b[0] == k)} {k}"
-                                         for k in templates if any(b[0] == k for b in bs))
-            place = names[n][1] if world else ""
-            line = f"{n}/{len(places)} {place + ' ' if place else ''}{url}  faded: {count(faded) or '-'}  active: {count([b for b in found if not b[4]]) or '-'}"
+                                         for k in kinds if any(b[0] == k for b in bs))
+            head = f"{n} {kind} {place}" if world else f"{n}/{len(places)}"
+            line = (f"{head} {url}  faded: {count(faded) or '-'}  active: {count([b for b in found if not b[4]]) or '-'}"
+                    f"  faded cheap: {cheap_faded}" + ("  -> abandoned, following" if world and abandoned else ""))
             if len(faded) >= args.min_faded:
+                for kind_, x, y, v, fd in cheap:
+                    if fd:
+                        cv2.circle(img, (x, y), 6, (0, 165, 255), 2)
                 for name, x, y, v, fd in found:
                     cv2.circle(img, (x, y), 24, (0, 0, 255) if fd else (0, 200, 0), 3)
-                image = (f"{names[n][0][0]}_{names[n][0][1]}.jpg" if world else f"{n:04d}.jpg")
+                image = f"{key[0]}_{key[1]}.jpg" if world else f"{n:04d}.jpg"
                 cv2.imwrite(os.path.join(run_dir, image), img, [cv2.IMWRITE_JPEG_QUALITY, 80])
-                summary = f"{place} faded {count(faded)} (levels ~{', '.join(LEVELS.get(k, '?') for k in templates if any(b[0] == k for b in faded))})"
-                hits.append({"n": n, "link": url, "summary": summary, "image": image})
+                summary = (f"{place} faded {count(faded)} (levels ~{', '.join(LEVELS.get(k, '?') for k in kinds if any(b[0] == k for b in faded))})"
+                           f"; {cheap_faded} faded cheap buildings around")
+                hits.append({"n": len(hits) + 1 if world else n, "link": url, "summary": summary, "image": image})
                 out.writerow([len(hits) if world else n, url, count(faded), count([b for b in found if not b[4]]), image, place])
                 fcsv.flush()
                 report(run_dir, hits)
@@ -372,9 +525,10 @@ async def main(args):
             else:
                 log(line)
             if world:
-                fvisited.write("%d,%d\n" % names[n][0])
+                fvisited.write("%d,%d\n" % key)
                 fvisited.flush()
-            if args.pause_every and n % args.pause_every == 0 and n < len(places):
+                plan.done(key, place, abandoned)
+            if args.pause_every and n % args.pause_every == 0:
                 log(f"pause {args.pause_sec} s")
                 try:
                     await asyncio.wait_for(stop.wait(), args.pause_sec)
@@ -386,7 +540,8 @@ async def main(args):
                 except asyncio.TimeoutError:
                     pass
     report(run_dir, hits)
-    log(f"done: {len(hits)} places with faded high-level buildings - {os.path.join(run_dir, 'report.html')}")
+    log(("stopped" if stop.is_set() else "done") + f": {len(hits)} places with faded high-level buildings - "
+        f"{os.path.join(run_dir, 'report.html')}")
 
 
 if __name__ == "__main__":

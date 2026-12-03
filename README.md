@@ -195,13 +195,22 @@ closed or the phone is locked it waits (it never starts the game). Without the p
 
 **World scan** (no links needed): pick a continent (or the whole world) and the smallest town size,
 optionally a few countries (`NL,BE,DE`), and press "Start world scan". Places come from GeoNames
-(every town and village with 1,000+ people), biggest first: a town gets one screen, a city a grid
-that grows with its size (up to 12 km out). Screens snap to one world grid, so neighbouring towns
-never scan the same ground twice, and each scanned screen is written to
-`logs/scan/world/visited.txt`: stop whenever you like, the next start carries on where it stopped,
-also when you change the region. All hits pile up in `logs/scan/world/` ("Open world report").
-At ~5.5 s a screen: Europe 5,000+ people is ~56,000 screens (~4 days), 1,000+ ~95,000, North
-America 5,000+ ~39,000. Download the town list once:
+(every town and village with 1,000+ people), biggest first, and it works by **probe and follow**:
+
+- each town gets a quick look: 1 screen at its centre, 5 for a city of 100,000+, 9 for 500,000+;
+- a player who quit leaves a big field of faded cheap buildings (stone heads 80-89, pointy
+  mountains 90-100, snowy mountains 100-109: `images/scan/hint/`) with the valuable ones somewhere
+  in it. A screen with 25+ faded cheap ones (active cities show <= 15, Scotland's abandoned base
+  300-600) is followed: its 8 neighbours are scanned, and theirs while the faded field goes on (at
+  most 400 screens per town), before the next town;
+- listed are faded Japanese mountains (110, 3+ on a screen) and castles and up.
+
+Screens snap to one world grid, so nothing is scanned twice; scanned screens and the follow queue
+are kept in `logs/scan/world/` (`visited.txt`, `follow.txt`): stop whenever you like, the next
+start carries on where it stopped, also when you change the region. All hits pile up there ("Open
+world report", biggest first). At ~5 s a screen the quick looks alone take: Europe 20,000+ people
+~10,500 screens (~15 h), 5,000+ ~26,000 (~36 h). Use the **dark or inkjet map style** (the scan
+waits while the light one is on). Download the town list once:
 
     cd data && curl -LO https://download.geonames.org/export/dump/cities1000.zip && unzip cities1000.zip && rm cities1000.zip
     curl -L -o data/countryInfo.txt https://download.geonames.org/export/dump/countryInfo.txt
