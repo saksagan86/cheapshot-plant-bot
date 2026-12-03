@@ -241,8 +241,8 @@ def probes(lat, lng, pop):
     return out
 
 
-def world_towns(region, min_pop, countries):
-    """[(name, probe cells)] biggest place first."""
+def world_towns(region, min_pop, countries, skip=()):
+    """[(name, probe cells)] biggest place first (none in the skip countries)."""
     for path in (CITIES, COUNTRIES):
         if not os.path.exists(path):
             raise SystemExit(f"{path} is missing: download it from GeoNames first (see README, Treasure scan)")
@@ -260,7 +260,7 @@ def world_towns(region, min_pop, countries):
             pop = int(c[14] or 0)
             if pop < min_pop:
                 continue
-            if wanted is not None and c[8] not in wanted:
+            if (wanted is not None and c[8] not in wanted) or c[8] in skip:
                 continue
             if wanted is None and region != "ALL" and continent.get(c[8]) != region:
                 continue
@@ -294,10 +294,11 @@ def fetch_hotels(countries):
             raise SystemExit(f"{cc}: could not download the hotels, try again later")
 
 
-def holiday_spots(min_hotels, countries):
+def holiday_spots(min_hotels, countries, skip=()):
     """[(name, cells)] for screens with min_hotels+ hotels, grouped by the nearest town, the busiest
     spot of each country first (countries in HOLIDAY_COUNTRIES order)."""
     wanted = [c.strip().upper() for c in countries.split(",")] if countries else HOLIDAY_COUNTRIES
+    wanted = [cc for cc in wanted if cc not in skip]
     missing = [cc for cc in wanted if not os.path.exists(os.path.join(HOTELS, cc + ".csv"))]
     if missing:
         raise SystemExit(f"no hotel list for {','.join(missing)}: run  python3 scan.py --fetch-hotels  first")
@@ -337,7 +338,7 @@ def holiday_spots(min_hotels, countries):
 class WorldPlan:
     """Which screen next: screens around an abandoned field first, then the next town's probes."""
 
-    def __init__(self, towns, visited, follow_file):
+    def __init__(self, towns, visited, follow_file, skip=()):
         self.towns, self.visited, self.follow_file = towns, visited, follow_file
         self.ti, self.pending, self.town = 0, [], ""
         self.follow, self.queued, self.trail = collections.deque(), set(), collections.Counter()
@@ -345,7 +346,8 @@ class WorldPlan:
             with open(follow_file) as f:
                 for line in f:
                     row, col, name = line.rstrip("\n").split(",", 2)
-                    self._queue((int(row), int(col)), name)
+                    if not any(name.endswith(f"({cc})") for cc in skip):   # a field of a skipped country
+                        self._queue((int(row), int(col)), name)
 
     def _queue(self, key, name):
         if key not in self.visited and key not in self.queued:
@@ -508,14 +510,16 @@ async def main(args):
         if os.path.exists(visited_file):
             with open(visited_file) as f:
                 visited = {tuple(int(v) for v in l.split(",")) for l in f if "," in l}
+        skip = {c.strip().upper() for c in args.skip_countries.split(",")} if args.skip_countries else set()
         towns = []
         for region in args.world.upper().split("+"):
-            towns += (holiday_spots(args.min_hotels, args.countries) if region == "HOLIDAY"
-                      else world_towns(region, args.min_pop, args.countries))
-        plan = WorldPlan(towns, visited, os.path.join(WORLD_DIR, "follow.txt"))
+            towns += (holiday_spots(args.min_hotels, args.countries, skip) if region == "HOLIDAY"
+                      else world_towns(region, args.min_pop, args.countries, skip))
+        plan = WorldPlan(towns, visited, os.path.join(WORLD_DIR, "follow.txt"), skip)
         log(f"world scan {args.world.upper()} (towns of {args.min_pop}+ people"
             + (f", holiday spots with {args.min_hotels}+ hotels" if "HOLIDAY" in args.world.upper() else "")
-            + f"{', ' + args.countries if args.countries else ''}): {len(towns)} towns/spots, "
+            + f"{', ' + args.countries if args.countries else ''}"
+            + (f", skipping {','.join(sorted(skip))}" if skip else "") + f"): {len(towns)} towns/spots, "
             f"{len(visited)} screens done before, {len(plan.follow)} queued to follow")
         places = None
     elif args.links_file:
@@ -658,6 +662,7 @@ if __name__ == "__main__":
     ap.add_argument("--fetch-hotels", action="store_true", help="download the hotel lists for the holiday scan and exit")
     ap.add_argument("--min-pop", type=int, default=5000, help="world scan: smallest town (people)")
     ap.add_argument("--countries", help="world scan: only these countries, e.g. NL,BE,DE")
+    ap.add_argument("--skip-countries", help="world scan: leave these countries out, e.g. RU")
     ap.add_argument("--min-faded", type=int, default=1, help="faded buildings needed to list a place")
     ap.add_argument("--delay", type=float, default=2.0, help="seconds between places")
     ap.add_argument("--pause-every", type=int, default=50, help="take a break after this many places")

@@ -123,6 +123,7 @@
               <option value="100000">with 100,000+ people</option>
             </select>
             <input id="worldCountries" placeholder="only countries, e.g. NL,BE,DE (optional)" style="width:100%">
+            <input id="worldSkip" placeholder="skip countries, e.g. RU (optional)" style="width:100%">
             <div class="actions"><button class="primary" id="worldStart">Start world scan</button>
               <a href="/scan/world/report.html" target="_blank" class="small">Open world report</a></div>
             <p class="small">Biggest places first: a quick look at each town (1 screen, 5-9 for big cities). Where
@@ -892,7 +893,8 @@
         } catch (e) { status.textContent = 'Scan failed: ' + e.message; }
       }
       byId('worldStart').onclick = () => startScan({ world: byId('worldRegion').value,
-        minPop: Number(byId('worldMinPop').value), countries: byId('worldCountries').value.trim() || undefined });
+        minPop: Number(byId('worldMinPop').value), countries: byId('worldCountries').value.trim() || undefined,
+        skipCountries: byId('worldSkip').value.trim() || undefined });
       byId('scanLinksStart').onclick = () => startScan({ links: byId('scanLinks').value });
       byId('scanAreaStart').onclick = () => {
         const c = map.getCenter();
