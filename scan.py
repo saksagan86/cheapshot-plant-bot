@@ -53,6 +53,8 @@ COUNTRIES = os.path.join(HERE, "data", "countryInfo.txt")
 CONTINENTS = ("EU", "NA", "SA", "AS", "AF", "OC")
 MATCH = 0.62          # template match score for "this is that building"
 FADED = 0.85
+MIN_CONTRAST = 0.4      # a building has edges: flat map (park, river) matched by shape alone has far
+                        # less (seen 0.26 at a false headstone; real ones 0.41 and up, faded castles ~0.6)
 NOT_A_BUILDING = 0.55   # darker than this = a similar shape on the dark map, not a building (seen: 0.19)          # brighter than this share of the vivid template = an active player's
 SCREEN_KM = (1.2, 2.2)  # grid step east-west / north-south: one far-zoom screen, a little overlap
 TOP, BOTTOM = 140, 1600   # map area of the screenshot (below the HUD, above the profile bar)
@@ -94,7 +96,7 @@ def find_buildings(img, templates):
             if screen._in_panel(cx, cy):
                 continue
             v = float(np.percentile(v_img[y:y + t.shape[0], x:x + t.shape[1]][mask], 80))
-            if v < NOT_A_BUILDING * vivid:
+            if v < NOT_A_BUILDING * vivid or g[y:y + t.shape[0], x:x + t.shape[1]].std() < MIN_CONTRAST * t.std():
                 continue
             taken.append((x, y))
             found.append((name, int(cx), int(cy), v, v < FADED * vivid))
@@ -249,15 +251,21 @@ async def settled(shots, t0):
         prev = img.astype(np.int16)
 
 
+def faded_count(h):
+    """How many faded buildings a hit has (from its summary: "... faded 13 castle, 2 jcastle ...")."""
+    m = re.search(r"faded ([^(]*)", h["summary"])
+    return sum(int(n) for n in re.findall(r"(\d+) \w+", m.group(1))) if m else 0
+
+
 def report(run_dir, hits):
     rows = []
-    for h in hits:
+    for h in sorted(hits, key=faded_count, reverse=True):   # most to capture first
         rows.append(f"<tr><td>{h['n']}</td><td><a href=\"{html.escape(h['link'])}\">{html.escape(h['link'])}</a>"
                     f"<br>{html.escape(h['summary'])}</td><td><a href=\"{h['image']}\"><img src=\"{h['image']}\" width=\"240\"></a></td></tr>")
     with open(os.path.join(run_dir, "report.html"), "w") as f:
         f.write("<!doctype html><meta charset=utf-8><title>Treasure scan</title>"
                 "<style>body{font:14px system-ui;background:#111;color:#eee}a{color:#8cf}td{padding:6px;vertical-align:top}</style>"
-                f"<h2>{len(hits)} places with faded high-level buildings</h2><table>{''.join(rows)}</table>")
+                f"<h2>{len(hits)} places with faded high-level buildings (most first)</h2><table>{''.join(rows)}</table>")
 
 
 async def main(args):
