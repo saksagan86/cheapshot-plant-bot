@@ -217,7 +217,13 @@ waits while the light one is on). Download the town list once:
     cd data && curl -LO https://download.geonames.org/export/dump/cities1000.zip && unzip cities1000.zip && rm cities1000.zip
     curl -L -o data/countryInfo.txt https://download.geonames.org/export/dump/countryInfo.txt
 
-Without the panel: `python scan.py --world EU --min-pop 5000 [--countries NL,BE]`.
+Cities of 100,000+ can be covered instead of probed (panel: "how closely to look", `--cover`):
+`quarter` every 4th screen, `half` every 2nd screen in a staggered checkerboard (a faded field
+wider than ~1.5 km is always hit), `full` every screen, over a radius that grows with the city
+(100,000 ~3 km, 500,000 ~6 km, Milan ~10 km, at most 15 km). Europe 100,000+ without Russia and
+Ukraine: ~670 cities, `half` ~13 h, `quarter` ~6 h, `probe` ~3 h.
+
+Without the panel: `python scan.py --world EU --min-pop 100000 --cover half --skip-countries RU,UA`.
 
 **Holiday spots** (region "holiday spots", or "Europe, then the holiday spots"): tourists build
 high in their hotel and leave after the summer. Every screen with 3+ hotels or resorts
@@ -233,7 +239,7 @@ Without the panel: `python scan.py --world HOLIDAY [--min-hotels 3] [--countries
 
 ## Go home (panel)
 
-Bot tab → **Home**: save the home point once ("Set home = current position" or "Pick home on
+**Home** tab: save the home point once ("Set home = current position" or "Pick home on
 map"; it is kept only on this Mac in `panel/home.json`, never committed). **Go home** travels
 there on real roads at the chosen speed (walking, running, cycling, fast cycling, or by car on
 car roads at the speed limits) and stands still at the door; a running bot is stopped first.

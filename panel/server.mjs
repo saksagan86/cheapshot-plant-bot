@@ -285,6 +285,10 @@ function startBot(mode, speedRange, driveTo, driveAfterMin, stopAfterDrive, trav
           throw Error('Countries are two-letter codes, e.g. NL,BE,DE');
         args.push('--countries', scan.countries.replace(/\s/g, '').toUpperCase());
       }
+      if (scan.cover !== undefined) {
+        if (!['probe', 'quarter', 'half', 'full'].includes(scan.cover)) throw Error('Unknown city coverage');
+        args.push('--cover', scan.cover);
+      }
       if (scan.skipCountries) {
         if (typeof scan.skipCountries !== 'string' || !/^[A-Za-z]{2}(\s*,\s*[A-Za-z]{2})*$/.test(scan.skipCountries.trim()))
           throw Error('Countries to skip are two-letter codes, e.g. RU');

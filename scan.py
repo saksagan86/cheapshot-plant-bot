@@ -224,8 +224,32 @@ def offset(lat, lng, north_km, east_km):
     return lat + north_km / 110.574, lng + east_km / (111.320 * max(0.05, math.cos(math.radians(lat))))
 
 
-def probes(lat, lng, pop):
-    """Screens to look at first in a town: its centre, and around it for bigger places."""
+COVER = {"probe": None, "quarter": (2, 2), "half": (2, 1), "full": (1, 1)}
+COVER_POP = 100000    # towns this big get --cover; smaller ones keep their single centre screen
+
+
+def city_radius(pop):
+    """Rough radius of a city in km: 100k ~3 km, 500k ~6 km, Milan (1.4M) ~10 km, capped at 15."""
+    return min(15.0, 3 * (pop / 1e5) ** 0.45)
+
+
+def probes(lat, lng, pop, cover="probe"):
+    """Screens to look at first in a town: its centre, and around it for bigger places. With cover
+    (towns of COVER_POP+) a lattice over the whole city: every 4th screen (quarter), every 2nd in a
+    staggered checkerboard (half: a faded field wider than ~1.5 km is always hit) or every screen."""
+    if COVER.get(cover) and pop >= COVER_POP:
+        sx, sy = COVER[cover]
+        r, (dx, dy) = city_radius(pop), SCREEN_KM
+        out = [cell(lat, lng)]
+        rings = sorted((math.hypot(e, n), n, e)
+                       for j in range(-int(r / dy) - 1, int(r / dy) + 2)
+                       for i in range(-int(r / dx) - 1, int(r / dx) + 2)
+                       for n, e in [(j * sy * dy, (i + (0.5 if sx > 1 and j % 2 else 0)) * sx * dx)])
+        for d, n, e in rings:                 # centre outwards
+            k = cell(*offset(lat, lng, n, e))
+            if d <= r and k not in out:
+                out.append(k)
+        return out
     pts = [(lat, lng)]
     # an abandoned field is several km across (Scotland's ~5 km), so a few screens find it
     rings = [] if pop < 100000 else [(2.5, 4)] if pop < 500000 else [(3.5, 8)]
@@ -241,7 +265,7 @@ def probes(lat, lng, pop):
     return out
 
 
-def world_towns(region, min_pop, countries, skip=()):
+def world_towns(region, min_pop, countries, skip=(), cover="probe"):
     """[(name, probe cells)] biggest place first (none in the skip countries)."""
     for path in (CITIES, COUNTRIES):
         if not os.path.exists(path):
@@ -266,7 +290,7 @@ def world_towns(region, min_pop, countries, skip=()):
                 continue
             towns.append((pop, float(c[4]), float(c[5]), c[1], c[8]))
     towns.sort(reverse=True)
-    return [(f"{name} ({cc})", probes(lat, lng, pop)) for pop, lat, lng, name, cc in towns]
+    return [(f"{name} ({cc})", probes(lat, lng, pop, cover)) for pop, lat, lng, name, cc in towns]
 
 
 def fetch_hotels(countries):
@@ -514,7 +538,7 @@ async def main(args):
         towns = []
         for region in args.world.upper().split("+"):
             towns += (holiday_spots(args.min_hotels, args.countries, skip) if region == "HOLIDAY"
-                      else world_towns(region, args.min_pop, args.countries, skip))
+                      else world_towns(region, args.min_pop, args.countries, skip, args.cover))
         plan = WorldPlan(towns, visited, os.path.join(WORLD_DIR, "follow.txt"), skip)
         log(f"world scan {args.world.upper()} (towns of {args.min_pop}+ people"
             + (f", holiday spots with {args.min_hotels}+ hotels" if "HOLIDAY" in args.world.upper() else "")
@@ -663,6 +687,8 @@ if __name__ == "__main__":
     ap.add_argument("--min-pop", type=int, default=5000, help="world scan: smallest town (people)")
     ap.add_argument("--countries", help="world scan: only these countries, e.g. NL,BE,DE")
     ap.add_argument("--skip-countries", help="world scan: leave these countries out, e.g. RU")
+    ap.add_argument("--cover", choices=list(COVER), default="probe",
+                    help=f"world scan, towns of {COVER_POP}+: probe (a few screens), quarter / half / full (a lattice over the city)")
     ap.add_argument("--min-faded", type=int, default=1, help="faded buildings needed to list a place")
     ap.add_argument("--delay", type=float, default=2.0, help="seconds between places")
     ap.add_argument("--pause-every", type=int, default=50, help="take a break after this many places")

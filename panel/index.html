@@ -61,6 +61,8 @@
     .statusbar { display: flex; gap: 2px; padding: 4px 8px 6px; }
     .statusbar span { flex: 1; border: 1px solid; border-color: var(--lo) var(--hi) var(--hi) var(--lo); padding: 1px 5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .leaflet-container { font: 13px Tahoma, Verdana, sans-serif; }
+    .follow-btn { display: grid !important; place-items: center; width: 30px; height: 30px; background: #fff; color: #000; font: bold 18px Tahoma, sans-serif; text-decoration: none; cursor: pointer; }
+    .follow-btn.on { background: var(--navy); color: #fff; }
     #map.pin-mode, #map.pin-mode .leaflet-grab { cursor: crosshair !important; }
     @media (max-width: 850px) { body { height: auto; overflow: auto; } main { grid-template-columns: 1fr; height: auto; } #map { height: 60vh; } .win { border-left: 0; } .pages { max-height: none; } }
   </style>
@@ -74,6 +76,7 @@
         <button class="tab" role="tab" data-tab="bot" aria-selected="true">Bot</button>
         <button class="tab" role="tab" data-tab="manual" aria-selected="false">Manual</button>
         <button class="tab" role="tab" data-tab="routes" aria-selected="false">Routes</button>
+        <button class="tab" role="tab" data-tab="home" aria-selected="false">Home</button>
         <button class="tab" role="tab" data-tab="info" aria-selected="false">Info</button>
       </div>
       <div class="pages">
@@ -85,9 +88,10 @@
               <option value="farm-empty">Farm – empty spots only</option>
               <option value="farm-upgrade">Farm – upgrade low-level plants only</option>
               <option value="go-home" hidden>Going home</option>
-              <option value="scan" hidden>Treasure scan</option>
+              <option value="scan">Treasure scan – find faded (capturable) castles and up, map view only</option>
               <option value="steal-hold">Hold Steal – keep Steal pressed on the building I select (no walking)</option>
             </select>
+            <div id="botSpeedBox">
             <label for="botSpeed">Bot speed:</label>
             <select id="botSpeed">
               <option value="4-6">Walking bot — 4–6 km/h</option>
@@ -95,13 +99,14 @@
               <option value="17-23" selected>Cycling bot — 17–23 km/h</option>
               <option value="22-28">Fast cycling bot — 22–28 km/h</option>
             </select>
-            <div class="actions">
+            </div>
+            <div class="actions" id="botActions">
               <button class="primary" id="botStart">Start bot</button>
               <button id="botStop" disabled>Stop bot</button>
             </div>
             <p class="small" id="botState">No bot running.</p>
           </fieldset>
-          <fieldset><legend>Treasure scan</legend>
+          <fieldset id="scanBox" hidden><legend>Treasure scan</legend>
             <p class="small">Looks at each place in the game (map view only, the player stays put) and lists the ones with
               faded = capturable castles and up. Set Cheapshot to its farthest zoom first. Nothing is tapped.</p>
             <label for="worldRegion">World scan: every town and city of</label>
@@ -118,19 +123,28 @@
             </select>
             <select id="worldMinPop" title="smallest place to look at">
               <option value="1000">with 1,000+ people (villages too)</option>
-              <option value="5000" selected>with 5,000+ people</option>
+              <option value="5000">with 5,000+ people</option>
               <option value="20000">with 20,000+ people</option>
-              <option value="100000">with 100,000+ people</option>
+              <option value="100000" selected>with 100,000+ people</option>
+            </select>
+            <label for="worldCover">Cities of 100,000+: how closely to look</label>
+            <select id="worldCover">
+              <option value="probe">a few screens at the centre (fast, misses bases away from it)</option>
+              <option value="quarter">every 4th screen over the whole city</option>
+              <option value="half" selected>every 2nd screen over the whole city (a faded field wider than ~1.5 km is always hit)</option>
+              <option value="full">every screen of the whole city (slowest)</option>
             </select>
             <input id="worldCountries" placeholder="only countries, e.g. NL,BE,DE (optional)" style="width:100%">
-            <input id="worldSkip" placeholder="skip countries, e.g. RU (optional)" style="width:100%">
+            <input id="worldSkip" value="RU,UA" placeholder="skip countries, e.g. RU (optional)" style="width:100%">
             <div class="actions"><button class="primary" id="worldStart">Start world scan</button>
+              <button id="scanStop" disabled>Stop scan</button>
               <a href="/scan/world/report.html" target="_blank" class="small">Open world report</a></div>
-            <p class="small">Biggest places first: a quick look at each town (1 screen, 5-9 for big cities). Where
+            <p class="small">Biggest places first. Cities of 100,000+ are covered as chosen above, smaller towns get one
+              screen at the centre. Europe 100,000+ without RU/UA: ~670 cities; every 2nd screen ~13 h, every 4th ~6 h,
+              a few screens ~3 h. Where
               a player quit (many faded stone heads / mountains) it follows the faded field screen by screen to find
               the valuable buildings in it, then goes on. Stop any time: the next start carries on where it stopped
-              (screens already looked at are skipped, also across regions). Europe 20,000+ people: ~6,000 towns, ~15 h
-              plus following. Holiday spots: every screen with 3+ hotels (tourists build high in their hotel and
+              (screens already looked at are skipped, also across regions). Holiday spots: every screen with 3+ hotels (tourists build high in their hotel and
               leave after the summer), ~5,300 screens, ~12 h; download the hotel lists once with
               <code>python3 scan.py --fetch-hotels</code>.</p>
             <label for="scanLinks">csx:// links or lat,lng pairs (any text, one or many):</label>
@@ -146,35 +160,7 @@
             <div class="actions"><button id="scanAreaStart">Scan around map centre</button>
               <a href="/scan/latest/report.html" target="_blank" class="small">Open last report</a></div>
           </fieldset>
-          <fieldset><legend>Home</legend>
-            <p class="small" id="homeState">No home point set.</p>
-            <div class="actions">
-              <button id="homeHere">Set home = current position</button>
-              <button id="homePick">Pick home on map</button>
-            </div>
-            <label for="homeTravel">Go home by:</label>
-            <select id="homeTravel">
-              <option value="4-6">Walking — 4–6 km/h</option>
-              <option value="8-12">Running — 8–12 km/h</option>
-              <option value="17-23" selected>Cycling — 17–23 km/h</option>
-              <option value="22-28">Fast cycling — 22–28 km/h</option>
-              <option value="car">Car — car roads, at the speed limits</option>
-            </select>
-            <label class="small"><input type="checkbox" id="homeStop"> When home: close Cheapshot and turn GeoShim off</label>
-            <div class="actions"><button class="primary" id="goHome">Go home</button></div>
-          </fieldset>
-          <fieldset><legend>GPS jitter while standing</legend>
-            <select id="jitter">
-              <option value="0">Off — exactly the same point every second (the game counts those)</option>
-              <option value="0.02">0.02 m — looks dead still, no two fixes are the same</option>
-              <option value="0.07">0.07 m — still invisible at normal zoom, fixes differ by cm (recommended)</option>
-              <option value="0.15">0.15 m — barely moves</option>
-              <option value="0.3">0.3 m — calm</option>
-              <option value="0.6">0.6 m — the old setting</option>
-            </select>
-            <p class="small" id="jitterNote">A real iPhone lying still kept the player in place (measured). The game counts identical fixes in a row (ContinuousSameLocationChecker), so 0.07 m keeps them all different (even if the game rounds to ~10 cm) without visible sway at normal zoom.</p>
-          </fieldset>
-          <fieldset><legend>Speed</legend>
+          <fieldset id="speedBox"><legend>Speed</legend>
             <div class="speedbox sunken"><span id="liveNote">standing</span><b><span id="liveSpeed">0.0</span> km/h</b></div>
           </fieldset>
           <fieldset><legend>Log</legend>
@@ -190,7 +176,9 @@
               <button id="stop" disabled>Stop</button>
             </div>
             <p id="status" class="small">Idle</p>
-            <p class="small">Click the map to pick a start point, then Start. Stop first closes Cheapshot, then restores real GPS.</p>
+            <div class="actions"><button id="centerManual">Center map and follow</button></div>
+            <p class="small">Click the map to pick a start point, then Start. Stop first closes Cheapshot, then restores real GPS.
+              Center keeps the map on the player until you drag the map.</p>
           </fieldset>
           <fieldset><legend>Motion</legend>
             <label for="preset">Preset:</label>
@@ -243,12 +231,43 @@
             <p class="small">Saved in this browser only.</p>
           </fieldset>
         </div>
+        <div class="page" id="page-home" hidden>
+          <fieldset><legend>Home</legend>
+            <p class="small" id="homeState">No home point set.</p>
+            <div class="actions">
+              <button id="homeHere">Set home = current position</button>
+              <button id="homePick">Pick home on map</button>
+            </div>
+            <label for="homeTravel">Go home by:</label>
+            <select id="homeTravel">
+              <option value="4-6">Walking — 4–6 km/h</option>
+              <option value="8-12">Running — 8–12 km/h</option>
+              <option value="17-23" selected>Cycling — 17–23 km/h</option>
+              <option value="22-28">Fast cycling — 22–28 km/h</option>
+              <option value="car">Car — car roads, at the speed limits</option>
+            </select>
+            <label class="small"><input type="checkbox" id="homeStop"> When home: close Cheapshot and turn GeoShim off</label>
+            <div class="actions"><button class="primary" id="goHome">Go home</button></div>
+          </fieldset>
+        </div>
         <div class="page" id="page-info" hidden>
           <fieldset><legend>Position</legend>
             <p class="coordinates sunken" id="coords">51.9225000, 4.4791700</p>
             <p class="small" id="heading">Direction: stopped</p>
-            <button id="center">Center map</button>
+            <button id="center">Center map and follow</button>
           </fieldset>
+          <fieldset><legend>GPS jitter while standing</legend>
+            <select id="jitter">
+              <option value="0">Off — exactly the same point every second (the game counts those)</option>
+              <option value="0.02">0.02 m — looks dead still, no two fixes are the same</option>
+              <option value="0.07">0.07 m — still invisible at normal zoom, fixes differ by cm (recommended)</option>
+              <option value="0.15">0.15 m — barely moves</option>
+              <option value="0.3">0.3 m — calm</option>
+              <option value="0.6">0.6 m — the old setting</option>
+            </select>
+            <p class="small" id="jitterNote">A real iPhone lying still kept the player in place (measured). The game counts identical fixes in a row (ContinuousSameLocationChecker), so 0.07 m keeps them all different (even if the game rounds to ~10 cm) without visible sway at normal zoom.</p>
+          </fieldset>
+
           <p class="small"><a href="https://cheapshot.pro/map" target="_blank" rel="noopener noreferrer">Cheapshot Pro monument map</a> (separate community map).</p>
         </div>
       </div>
@@ -336,8 +355,39 @@
           Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLon / 2) ** 2;
         return 2 * R * Math.atan2(Math.sqrt(f), Math.sqrt(Math.max(0, 1 - f)));
       }
+      // Center map and follow: the map stays on the player until the map is dragged.
+      let followMap = false;
+      function showFollow() {
+        for (const id of ['center', 'centerManual']) {
+          byId(id).textContent = followMap ? 'Following the player (drag the map to stop)' : 'Center map and follow';
+          byId(id).setAttribute('aria-pressed', String(followMap));
+        }
+        followControl.getContainer().classList.toggle('on', followMap);
+      }
+      function centerAndFollow() {
+        followMap = true;
+        map.setView([lat, lon], map.getZoom(), { animate: false });
+        showFollow();
+      }
+      function keepCentered() {
+        if (!followMap) return;
+        const p = map.latLngToContainerPoint([lat, lon]), c = map.getSize().divideBy(2);
+        if (p.distanceTo(c) > 1) map.panTo([lat, lon], { animate: false });
+      }
+      const followControl = L.control({ position: 'topleft' });
+      followControl.onAdd = () => {
+        const b = L.DomUtil.create('a', 'leaflet-bar follow-btn');
+        b.href = '#'; b.title = 'Center on the player and follow'; b.setAttribute('role', 'button'); b.textContent = '⌖';
+        L.DomEvent.on(b, 'click', e => { L.DomEvent.preventDefault(e); L.DomEvent.stopPropagation(e); centerAndFollow(); });
+        L.DomEvent.disableClickPropagation(b);
+        return b;
+      };
+      followControl.addTo(map);
+      map.on('dragstart', () => { if (followMap) { followMap = false; showFollow(); } });
+      map.on('zoomend', keepCentered);
       function position() {
         marker.setLatLng([lat, lon]);
+        keepCentered();
         byId('coords').textContent = lat.toFixed(7) + ', ' + lon.toFixed(7);
         byId('heading').textContent = heading < 0 ? 'Direction: stopped' : 'Direction: ' + heading.toFixed(0) + '°';
       }
@@ -571,7 +621,8 @@
           status.textContent = 'Starting coordinate selected.';
         }
       });
-      byId('center').onclick = () => map.setView([lat, lon], map.getZoom());
+      byId('center').onclick = centerAndFollow;
+      byId('centerManual').onclick = centerAndFollow;
       byId('preset').onchange = e => {
         if (!e.target.value) return;          // "Custom": keep the slider as it is
         byId('speed').value = e.target.value;
@@ -866,8 +917,27 @@
           }
           if (was && !b.running) { botRoute = null; await syncPosition(); }
           if (was !== b.running) controls();
+          showModeBoxes();
         } catch { /* backend unavailable: shown in the header */ }
       }
+      // The Bot tab shows what the chosen mode needs: speed for the farm bots, the scan box for the scan.
+      function showModeBoxes() {
+        const m = byId('botMode').value, scan = m === 'scan';
+        byId('scanBox').hidden = !scan;
+        byId('botSpeedBox').hidden = scan || m === 'steal-hold' || m === 'go-home';
+        byId('speedBox').hidden = scan || m === 'steal-hold';
+        byId('botActions').hidden = scan;      // the scan box has its own Start and Stop
+        byId('scanStop').disabled = !(botRunning && scan);
+      }
+      byId('botMode').onchange = () => {
+        showModeBoxes();
+        try { localStorage.setItem('panel.mode', byId('botMode').value); } catch { /* storage may be off */ }
+      };
+      try {
+        const m = localStorage.getItem('panel.mode');
+        if (m && byId('botMode').querySelector('option[value="' + m + '"]:not([hidden])')) byId('botMode').value = m;
+      } catch { /* ignore */ }
+      showModeBoxes();
       byId('botStart').onclick = async () => {
         try {
           const [lo, hi] = byId('botSpeed').value.split('-').map(Number);
@@ -875,8 +945,9 @@
           setPinMode(false); await pollBot();
         } catch (e) { status.textContent = 'Bot start failed: ' + e.message; }
       };
+      byId('scanStop').onclick = () => byId('botStop').onclick();
       byId('botStop').onclick = async () => {
-        byId('botStop').disabled = true;
+        byId('botStop').disabled = true; byId('scanStop').disabled = true;
         byId('botState').textContent = 'Stopping bot…';
         try { await api('/api/bot/stop', {}); } catch (e) { status.textContent = 'Bot stop failed: ' + e.message; }
         await pollBot();
@@ -892,7 +963,7 @@
           setPinMode(false); await pollBot();
         } catch (e) { status.textContent = 'Scan failed: ' + e.message; }
       }
-      byId('worldStart').onclick = () => startScan({ world: byId('worldRegion').value,
+      byId('worldStart').onclick = () => startScan({ world: byId('worldRegion').value, cover: byId('worldCover').value,
         minPop: Number(byId('worldMinPop').value), countries: byId('worldCountries').value.trim() || undefined,
         skipCountries: byId('worldSkip').value.trim() || undefined });
       byId('scanLinksStart').onclick = () => startScan({ links: byId('scanLinks').value });
